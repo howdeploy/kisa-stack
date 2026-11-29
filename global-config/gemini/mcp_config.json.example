@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "refero": {
+      "url": "https://api.refero.design/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_REFERO_TOKEN>"
+      }
+    }
+  }
+}

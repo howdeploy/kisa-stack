@@ -1,0 +1,58 @@
+# Sanitized Codex configuration example (~/.codex/config.toml).
+# Replace placeholders (<...>) with your own paths and tokens before use.
+#
+# Note on gpt-6.2-sol:
+# OpenAI broke the native harness on the 6.2 sol release — the model cuts down
+# its reasoning effort and performs tasks noticeably worse. Pinning to an earlier
+# working release (e.g. gpt-6.1-sol) or pairing 6.2 sol with the
+# evidence-review.py hook is strongly recommended.
+
+model = "gpt-6.1-sol"
+model_reasoning_effort = "high"
+service_tier = "fast"
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+
+[features]
+multi_agent = true
+default_mode_request_user_input = true
+hooks = true
+js_repl = false
+
+[plugins."ponytail@ponytail"]
+enabled = true
+
+[plugins."sl-ui-library@sl-ui-library"]
+enabled = true
+
+[marketplaces.ponytail]
+source_type = "git"
+source = "https://github.com/DietrichGebert/ponytail.git"
+
+[marketplaces.sl-ui-library]
+source_type = "git"
+source = "https://github.com/SLtowl/sl-ui-library.git"
+
+[mcp_servers.openaiDeveloperDocs]
+url = "https://developers.openai.com/mcp"
+
+[mcp_servers.refero]
+url = "https://api.refero.design/mcp"
+
+[mcp_servers.refero.http_headers]
+Authorization = "Bearer <YOUR_REFERO_TOKEN>"
+
+[mcp_servers.rea]
+command = "<path-to-rea>"
+args = ["mcp"]
+enabled = true
+startup_timeout_sec = 30.0
+
+[mcp_servers.rea.env]
+GHIDRA_INSTALL_DIR = "<path-to-ghidra>"
+JAVA_HOME = "<path-to-jdk-21>"
+
+[mcp_servers.craft-anything]
+command = "<path-to-craft-anything-cli>"
+args = ["mcp", "--all-tools"]
+startup_timeout_sec = 30.0
