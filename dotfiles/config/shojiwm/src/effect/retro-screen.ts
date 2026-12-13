@@ -4,9 +4,11 @@ import {
 } from "shoji_wm";
 import type { IpcServer } from "shoji_wm/ipc";
 import { aquariumOverlayEffect, setAquariumEnabled } from "./aquarium";
+import { setSnowEnabled, snowOverlayEffect } from "./snow";
 
 const SHADER = loadShader("./src/effect/retro-screen.frag");
 const active = new Map<string, { id: string; handle?: OverlayHandle }>();
+const suspendedBelowLayers = new Set<string>();
 const enabled = signal(0);
 const items = [
   { id: "none", title: "Без эффекта", description: "Обычный рабочий стол",
@@ -15,6 +17,8 @@ const items = [
     details: "768 строк, исходные цвета, мягкое свечение и лёгкая выпуклость CRT" },
   { id: "aquarium", title: "Аквариум", description: "Толща воды · стекло · объёмные пузырьки",
     details: "Оптика стеклянного резервуара, расфокус по глубине и объёмное освещение" },
+  { id: "snow", title: "Снег", description: "Сугробы на окнах · расчистка · ветер",
+    details: "Лёгкий снегопад без захвата экрана, сугробы на окнах, расчистка курсором и сдувание ветром" },
 ];
 let selected = "none";
 let preview: string | null = null;
@@ -31,6 +35,7 @@ function sync(): void {
   const id = currentId();
   enabled.value = id === "retro" ? 1 : 0;
   setAquariumEnabled(id === "aquarium");
+  setSnowEnabled(id === "snow");
   // Pending openings finish before the next shader can occupy the same slot.
   for (const [output, entry] of active) {
     if (entry.id !== id && entry.handle) {
@@ -40,6 +45,7 @@ function sync(): void {
   }
   if (!wanted()) return;
   for (const output of COMPOSITOR.output.list) {
+    if (id === "snow" && suspendedBelowLayers.has(output)) continue;
     if (active.has(output)) continue;
     void enableScreenShader(output, id).catch(failure => {
       error = "Не удалось показать эффект: " + String(failure);
@@ -55,14 +61,19 @@ async function enableScreenShader(output: string, id: string): Promise<void> {
   try {
     const handle = await COMPOSITOR.effect.overlay(output, {
       persistent: true,
-      placement: "top",
-      effect: id === "aquarium" ? aquariumOverlayEffect(output) : compileOverlayEffect({
-        input: backdropSource(),
-        alpha: "preserve",
-        pipeline: [shaderStage(SHADER, { uniforms: { rows: 768, enabled } })],
-      }),
+      placement: id === "snow" ? "below-layers" : "top",
+      effect: id === "aquarium"
+        ? aquariumOverlayEffect(output)
+        : id === "snow"
+          ? snowOverlayEffect(output)
+          : compileOverlayEffect({
+            input: backdropSource(),
+            alpha: "preserve",
+            pipeline: [shaderStage(SHADER, { uniforms: { rows: 768, enabled } })],
+          }),
     });
-    if (active.get(output) !== entry || currentId() !== id || !COMPOSITOR.output.list.includes(output)) {
+    if (active.get(output) !== entry || currentId() !== id || !COMPOSITOR.output.list.includes(output)
+      || (id === "snow" && suspendedBelowLayers.has(output))) {
       if (active.get(output) === entry) active.delete(output);
       handle.dispose();
       sync();
@@ -72,6 +83,9 @@ async function enableScreenShader(output: string, id: string): Promise<void> {
     void handle.closed.then(() => {
       if (active.get(output) !== entry) return;
       active.delete(output);
+      // A transient below-layers transition (e.g. workspace wave) temporarily replaces snow.
+      if (id === "snow" && suspendedBelowLayers.has(output)) return;
+      console.warn("Screen shader overlay closed unexpectedly:", output, id);
       // Another top overlay or native cleanup ended this effect; do not fight it.
       if (wanted()) stopRetroScreen();
     });
@@ -84,7 +98,17 @@ async function enableScreenShader(output: string, id: string): Promise<void> {
   }
 }
 
+export function suspendBelowLayersScreenShader(output: string): void {
+  suspendedBelowLayers.add(output);
+}
+
+export function resumeBelowLayersScreenShader(output: string): void {
+  if (!suspendedBelowLayers.delete(output)) return;
+  if (currentId() === "snow") sync();
+}
+
 export function stopRetroScreen(): void {
+  if (selected === "none" && preview === null && previewSession === null && active.size === 0) return;
   selected = "none";
   preview = null;
   previewSession = null;

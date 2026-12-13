@@ -27,7 +27,7 @@ Singleton {
     property var thumbnailErrors: ({})
     property var checkedThumbnails: ({})
     property var thumbnailQueue: []
-    property string thumbnailUrl: ""
+    property var thumbnailBatch: []
     signal acceptRequested()
 
     function current(outputName) { return liveFor(outputName) ? neutral : outputs[outputName] || fallback; }
@@ -57,7 +57,6 @@ Singleton {
             return;
         }
         if (!Quickshell.screens.some(s => s.name === outputName)) return;
-        checkedThumbnails = ({});
         thumbnailErrors = ({});
         targetOutput = outputName;
     }
@@ -72,7 +71,7 @@ Singleton {
     }
     function requestThumbnails(urls) {
         thumbnailQueue = [...new Set(urls.filter(url => typeof url === "string" && url
-            && !checkedThumbnails[url] && url !== thumbnailUrl))];
+            && !checkedThumbnails[url] && !thumbnailBatch.includes(url)))];
         nextThumbnail();
     }
     function requestPreviews(index, radius, urls) {
@@ -83,7 +82,7 @@ Singleton {
                 if (i < 0 || i >= (urls ? urls.length : library.count)) continue;
                 const url = urls ? urls[i] : library.get(i, "fileUrl").toString();
                 if (!url) continue;
-                if (!checkedThumbnails[url] && url !== thumbnailUrl) next.push(url);
+                if (!checkedThumbnails[url] && !thumbnailBatch.includes(url)) next.push(url);
             }
         }
         // Include saved backgrounds on the other output in the desktop miniature.
@@ -91,16 +90,17 @@ Singleton {
             const live = liveFor(screen.name);
             const entry = live ? LiveWallpapers.items.find(item => item.path === live.path) : null;
             const url = entry ? entry.preview : current(screen.name);
-            if (url && !checkedThumbnails[url] && url !== thumbnailUrl && !next.includes(url)) next.push(url);
+            if (url && !checkedThumbnails[url] && !thumbnailBatch.includes(url) && !next.includes(url)) next.push(url);
         }
         thumbnailQueue = next;
         nextThumbnail();
     }
     function nextThumbnail() {
         if (thumbnailWorker.running || !previewsRequested || !thumbnailQueue.length) return;
-        thumbnailUrl = thumbnailQueue[0];
-        thumbnailQueue = thumbnailQueue.slice(1);
-        thumbnailWorker.command = ["python3", decodeURIComponent(Qt.resolvedUrl("wallpaper-thumbnail.py").toString().replace("file://", "")), thumbnailUrl];
+        const batch = thumbnailQueue.slice(0, 16);
+        thumbnailQueue = thumbnailQueue.slice(batch.length);
+        thumbnailBatch = batch;
+        thumbnailWorker.command = ["python3", decodeURIComponent(Qt.resolvedUrl("wallpaper-thumbnail.py").toString().replace("file://", ""))].concat(batch);
         thumbnailWorker.running = true;
     }
     function apply(outputName, url, selectedLayout, liveSelection, frame) {
@@ -140,8 +140,11 @@ Singleton {
             nextDocument.imageCrops[url.toString()] = frame.crop;
         }
         if (JSON.stringify(document) === JSON.stringify(nextDocument)) { cancel(); return; }
-        if (nextDocument.live || LiveWallpapers.active || document.live || (frame && frame.span)
-                || (frameFor(outputName) && frameFor(outputName).span)) {
+        const wallpapersChanged = JSON.stringify(document.outputs || {}) !== JSON.stringify(nextDocument.outputs || {})
+            || JSON.stringify(document.frames || {}) !== JSON.stringify(nextDocument.frames || {})
+            || JSON.stringify(document.live || null) !== JSON.stringify(nextDocument.live || null);
+        if (wallpapersChanged && (nextDocument.live || LiveWallpapers.active || document.live || (frame && frame.span)
+                || (frameFor(outputName) && frameFor(outputName).span))) {
             LiveWallpapers.begin(nextDocument);
             return;
         }
@@ -193,36 +196,45 @@ Singleton {
     }
     Process {
         id: thumbnailWorker
-        property bool replied: false
-        onStarted: replied = false
+        property var repliedUrls: ({})
+        onStarted: repliedUrls = ({})
         stdout: SplitParser {
             onRead: data => {
                 try {
                     const message = JSON.parse(data);
-                    if (message.url !== root.thumbnailUrl || typeof message.thumbnail !== "string") return;
-                    thumbnailWorker.replied = true;
+                    if (typeof message.url !== "string" || typeof message.thumbnail !== "string") return;
+                    thumbnailWorker.repliedUrls[message.url] = true;
                     const previews = Object.assign({}, root.thumbnails);
                     const errors = Object.assign({}, root.thumbnailErrors);
+                    const checked = Object.assign({}, root.checkedThumbnails);
                     previews[message.url] = message.thumbnail;
                     errors[message.url] = message.error || "";
+                    checked[message.url] = true;
                     root.thumbnails = previews;
                     root.thumbnailErrors = errors;
+                    root.checkedThumbnails = checked;
                 } catch (error) { console.warn("Invalid wallpaper preview response"); }
             }
         }
         onExited: {
-            if (!replied) {
-                const errors = Object.assign({}, root.thumbnailErrors);
-                errors[root.thumbnailUrl] = "Не удалось подготовить превью";
-                root.thumbnailErrors = errors;
-                const previews = Object.assign({}, root.thumbnails);
-                previews[root.thumbnailUrl] = "";
-                root.thumbnails = previews;
-            }
+            let changed = false;
+            const previews = Object.assign({}, root.thumbnails);
+            const errors = Object.assign({}, root.thumbnailErrors);
             const checked = Object.assign({}, root.checkedThumbnails);
-            checked[root.thumbnailUrl] = true;
-            root.checkedThumbnails = checked;
-            root.thumbnailUrl = "";
+            for (const url of root.thumbnailBatch) {
+                if (!repliedUrls[url]) {
+                    errors[url] = "Не удалось подготовить превью";
+                    previews[url] = "";
+                    checked[url] = true;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                root.thumbnails = previews;
+                root.thumbnailErrors = errors;
+                root.checkedThumbnails = checked;
+            }
+            root.thumbnailBatch = [];
             Qt.callLater(root.nextThumbnail);
         }
     }

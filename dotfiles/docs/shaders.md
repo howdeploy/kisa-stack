@@ -21,15 +21,28 @@ that shader active.
 | Window jelly | `window-jelly.ts` and its fragments | Window motion and deformation |
 | Monitor portal | `monitor-portal.ts`, `monitor-portal.frag`, `monitor-window-portal.frag` | Transfer between outputs |
 | Layout change | `layout-melt.ts`, flow/melt stages | Shared transition; 760 ms in this snapshot |
-| Workspace change | `workspace-wave.ts` plus fork native TTY implementation | Workspace API and native capture lifecycle |
+| Workspace change | `workspace-wave.ts` and `workspace-wave.frag` | Frozen below-layers overlay, 940 ms |
+| Screen effects | `retro-screen.ts`, `aquarium.ts`, `snow.ts` | Super+Shift+W opens the picker |
 | Layer glass | `island-glass.ts`, `island-*.frag` | Silhouette, distance field, blur and refraction |
 | Wallpaper | `WallpaperTransition.qml`, `wallpaper-wave.frag` | Before/after images, output size and shared progress |
 | Widget reveal/relocation | `WidgetWaveLoader.qml`, `WidgetWaveSnapshot.qml`, `widget-wave-mask.frag` | Same screen-space wave as wallpaper |
 | Neko | `NekoWidget.qml`, `NekoMotion.js`, `neko-pudding.frag` | Procedural shape, pointer motion and music energy |
 
+### Workspace and screen effects
+
+The workspace wave suspends competing below-layer effects, captures the old
+output with `snapshotSource()`, commits the new workspace and animates the
+overlay away. A failed capture still commits the new workspace. The aquarium
+receives the same direction and progress. Overlay cleanup resumes the effect.
+
+`ScreenShaders.qml` coordinates previews for None, CRT Pixel, Aquarium and Snow.
+Snow runs in a compositor overlay with floor accumulation, window caps, wind
+and pointer clearing. `SNOW_ENABLED = false` disables the legacy QML snow layer.
+The compositor tracks up to eight window caps. See `snow.ts` and `snow.frag`.
+
 ## ShojiWM ABI
 
-Use the fork's pinned [effects reference](https://github.com/howdeploy/ShojiWM/blob/2c767129e5a900310b4d53df9f5952a30f6b5953/docs/docs/configuration/effects.md)
+Use the pinned upstream [effects reference](https://github.com/bea4dev/ShojiWM/blob/75d86ae28ea810134ce33dd1e4efaacfd095ca72/docs/docs/configuration/effects.md)
 and the actual `packages/shoji_wm/src/shader.ts` types. The compiler must match the
 assignment: `compileEffect` for composition/background, `compileWindowEffect` for
 windows, `compileLayerEffect` for layers, `compilePopupEffect` for popups.
@@ -57,8 +70,7 @@ semantics. Avoid temporal feedback if an analytic trail is sufficient. Avoid
 unconditional invalidation for an idle window.
 
 `background_effect` applies to client-requested background-effect regions, not an
-automatic whole-screen shader. The full-window replacement path depends on fork
-PR #108 to include subsurfaces. Do not assume CSD, SSD and fullscreen take identical
+automatic whole-screen shader. Review subsurface coverage when replacing a full window. Do not assume CSD, SSD and fullscreen take identical
 rendering paths: follow each assignment and composition branch.
 
 ## Qt / Quickshell ABI

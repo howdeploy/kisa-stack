@@ -6,10 +6,11 @@ This directory contains the configuration sources, installation tools and a map
 of how the parts fit together. It is a sanitized source distribution, not a disk
 image or a backup of the author's home directory.
 
-**Use the [howdeploy/ShojiWM fork](https://github.com/howdeploy/ShojiWM/tree/main),
-branch `main`, at the revision in [sources.json](sources.json).** The
-configuration depends on fixes and APIs contributed by howdeploy. Upstream
-`bea4dev/ShojiWM` is a different source tree. See [fork and PR provenance](docs/fork.md).
+**December 13, 2026** · [bea4dev/ShojiWM](https://github.com/bea4dev/ShojiWM/tree/75d86ae28ea810134ce33dd1e4efaacfd095ca72)
+from upstream `main` at `75d86ae`, plus the [pointer-focus fix](patches/shojiwm/pointer-focus.patch).
+The [build recipe](scripts/build-shojiwm.sh) reads [sources.json](sources.json).
+Use the matching SDK and patched Quickshell 0.3.2. [Build provenance](docs/fork.md)
+explains the move off the desktop fork and the difference from a rolling checkout.
 
 ## Start here
 
@@ -34,28 +35,21 @@ The first launch uses the **empty** preset and a bundled neutral SVG background.
 joined by Home Zone and Gaming Home Zone; integrations stay absent until enabled.
 The UI currently retains the original Russian labels. Documentation is in English.
 
-The [November 9 update](docs/update-2026-11-09.md) adds resizable tiles, floating
-size restoration, fullscreen/focus repairs, a 700 ms close reflow and a frozen-frame
-screenshot picker with window capture and OCR. The publication retains portable
-paths and the existing integration opt-in gates.
+## Current desktop
 
-The follow-up also publishes the optional voice/chat selector, persistent notification
-exceptions, retained wallpaper thumbnails and output-aware fullscreen autopause.
-Read [notification setup](docs/notifications.md) before upgrading: the shell now
-requires the pinned, patched Quickshell built by `scripts/build-quickshell.sh`.
-The [voice widget](docs/voice.md) is opt-in and connects to your own local router.
+| Where to start | What you can do |
+| --- | --- |
+| [Windows and workspaces](docs/configuration.md) | Switch among four persistent workspaces per output, swap or split tiles by dragging, pin windows and span outputs |
+| `Super+I` → [Work modes](docs/configuration.md#work-modes) | Edit sets of user services and choose which ones run and start at login |
+| `Super+W` / `Super+Shift+W` | Choose wallpapers and widget sets, then preview [CRT, aquarium or snow](docs/shaders.md) |
+| `Super+Shift+S` | Freeze a monitor, include the cursor if needed, edit a region, crop a window or copy OCR text |
+| [Voice and agent context](docs/voice.md) | Connect a local router and optionally ask about the interface element under the pointer |
+| [Gaming and wallpapers](docs/wallpaper-engine.md) | Pause renderers during games and show cached stills |
+| [Notifications](docs/notifications.md) and [lock](docs/lock-scene.md) | Configure DND exceptions, idle timers and background selection |
 
-The [November 3 update](docs/update-2026-11-03.md) publishes the prepared desktop
-refactor, matching compositor fixes, mouse side-button screenshot shortcut and
-the additional NVDEC memory patch. It preserves the portable paths and integration
-opt-in gates. Runtime and memory-impact limits are recorded in that update.
-
-The [October 28 update](docs/update-2026-10-28.md) adds system settings, a PAM lock
-screen, animated native controls, compositor compatibility updates and source
-patches for wallpaper memory fixes. The [earlier October update](docs/update-2026-10-04.md)
-introduced wallpaper transitions, screen shaders, clock mascots and MateEngine IPC.
-The sanitized update, new engine builder and generic lock API have not had a new
-build or graphical check; source publication is not a verified binary release.
+The [validation record](docs/validation.md) separates this source refresh from
+older installation reports. The [November](docs/update-2026-11-09.md) and
+[October](docs/update-2026-10-28.md) notes describe earlier snapshots.
 
 ## Categories
 
@@ -66,7 +60,7 @@ build or graphical check; source publication is not a verified binary release.
 | `config/walker/`, `patches/walker/` | Launcher theme, tagged favorites, source patch for custom controls |
 | `config/elephant/` | Launcher providers and portable home-directory search |
 | `config/ghostty/` | Terminal colors, GTK styling and layout-independent keyboard shortcuts |
-| `config/xdg-desktop-portal/` | ShojiWM screen casting, wlr screenshots and GTK fallback |
+| `config/xdg-desktop-portal/` | ShojiWM screen casting, wlr screenshots, KDE file chooser and GTK fallback |
 | `data/icons/Shoji/` | Local SVG override theme inheriting Papirus Dark |
 | `bin/` | Optional Codex session chooser in Ghostty |
 | `scripts/` | Pinned builds, shader compilation, preview/install and publication checks |

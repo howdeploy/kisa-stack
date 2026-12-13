@@ -5,7 +5,7 @@ recent-chat selector and a transcript-free IPC adapter. It does not contain the
 author's voice installation, account files, speech models, Home Assistant token,
 speaker pairing, service state or selected chat.
 
-Enable it only in the **installed**, private `shoji-shell/integrations.env`:
+Enable the panel in the **installed**, private `shoji-shell/integrations.env`:
 
 ```bash
 SHOJI_ENABLE_VOICE=1
@@ -25,6 +25,35 @@ You need your **own running voice router** implementing the protocol below.
 The desktop does not install or start a speech recognition/synthesis engine,
 connect a speaker or run an agent. A missing router shows unavailable state.
 This is the same integration boundary as other optional service widgets.
+
+### Keyboard shortcut
+
+For `Alt+V`, also export `SHOJI_ENABLE_VOICE=1` in the login environment
+**before ShojiWM starts**. The binding calls the shell's `voice.toggle` IPC
+method to switch between window and Codex delivery. The private shell file
+alone controls the widget. Its variables do not propagate to the parent WM.
+
+## Point at an interface element
+
+This separate integration can send visible application text to a real Codex chat.
+Leave it disabled on sensitive desktops. To opt in:
+
+1. Set both `SHOJI_ENABLE_AGENT_CONTEXT=1` and `SHOJI_ENABLE_VOICE=1` in the
+   compositor login environment and in the installed `integrations.env`.
+2. Provide PyGObject with Atspi 2.0 for system Python. The explanation process
+   needs a Python environment containing the router's compatible `codex_client`
+   module (`connect_thread`, `AmbiguousRequestError`, `CodexClientError`).
+   Set `SHOJI_AGENT_PYTHON` to that interpreter. The module and Codex app-server
+   control socket under `~/.codex/app-server-control/` are external prerequisites.
+3. Start a new desktop session and select a chat through the voice widget.
+   Press MouseForward over an application to collect local accessibility context.
+   Select **Что это?** to send it. Super+MouseForward remains the screenshot shortcut.
+
+The menu captures the pointed element, window title and nearby accessible text.
+It excludes password-role elements but ordinary text may contain secrets.
+The helper checks the lock, snapshot age (60 seconds), selected thread and idle
+status before sending. A chat may have tools and billable model access.
+Closing the menu without choosing the explanation leaves the capture local.
 
 ## Local router protocol, version 1
 

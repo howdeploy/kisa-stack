@@ -50,3 +50,9 @@ files = [
   { action = "copypath", label = "Копировать путь", bind = "ctrl shift c" },
   { action = "refresh_index", label = "Обновить поиск", bind = "ctrl r", after = "AsyncReload" },
 ]
+
+[item_tags.desktopapplications]
+"ai.storyteller.figcraft-mcp.desktop" = "AI agent"
+"ai.storyteller.effectcraft-mcp.desktop" = "AI agent"
+"ai.storyteller.filmcraft-mcp.desktop" = "AI agent"
+"ai.storyteller.wordcraft-mcp.desktop" = "AI agent"

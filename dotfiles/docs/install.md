@@ -4,7 +4,7 @@
 
 Use a working Linux Wayland/DRM system with a login manager, systemd user services,
 PipeWire, NetworkManager and BlueZ. The reference environment is recorded in
-[`sources.json`](../sources.json). Quickshell **0.3.1** modules, including
+[`sources.json`](../sources.json). Quickshell **0.3.2** modules, including
 `Quickshell.WindowManager` and `Quickshell.Services.Pam`, are required; an older
 distribution package may not work. Native animated icons use Qt 6.10+ Shapes
 path trimming. The lock controller uses the distribution's PAM service `login`.
@@ -21,7 +21,7 @@ On Arch/Manjaro, after updating your system normally:
 git clone https://github.com/howdeploy/kisa-stack.git
 cd kisa-stack
 grep -v '^#' dotfiles/dependencies/arch.txt | xargs sudo pacman -S --needed
-rustup toolchain install 1.94.0
+rustup toolchain install 1.100.1 1.94.0  # ShojiWM and Walker respectively
 ```
 
 Do not use a partial system upgrade to obtain individual Qt libraries. Distribution
@@ -36,13 +36,13 @@ normal AUR installation method. Ensure its
 `elephant.service` user unit exists. Stock Walker can coexist with `walker-shoji`,
 but cannot drive the extra controls in this theme.
 
-For other distributions, use the fork's
-[installation prerequisites](https://github.com/howdeploy/ShojiWM/blob/2c767129e5a900310b4d53df9f5952a30f6b5953/docs/docs/getting-started/installation.md)
+For other distributions, use upstream's
+[installation prerequisites](https://github.com/bea4dev/ShojiWM/blob/75d86ae28ea810134ce33dd1e4efaacfd095ca72/docs/docs/getting-started/installation.md)
 and the package list as a capability checklist. Install native development headers,
 GTK4/layer-shell, Poppler GLib and Protocol Buffers for Walker. Do not expect the
 Arch package names or KDE polkit executable path to be universal.
 
-## 1. Build and install the compositor fork
+## 1. Build and install upstream ShojiWM
 
 From the `kisa-stack` repository root:
 
@@ -50,9 +50,15 @@ From the `kisa-stack` repository root:
 ./dotfiles/scripts/build-shojiwm.sh
 ```
 
-This clones the public integration branch into an ignored `.build/` directory,
-checks out the exact revision and runs a locked Rust build. It prints the next
-command; inspect the pinned fork's `dist/install.sh`, then run that command:
+The script checks out upstream `75d86ae` under `.build/`, applies the
+[pointer fix](fork.md) and builds with Cargo's locked dependency set.
+It prints the next command. Review `dist/install.sh` first.
+
+**Back up any existing `$XDG_CONFIG_HOME/xdg-desktop-portal/shojiwm-portals.conf`
+(default under `~/.config`) before continuing.** Even with `--no-config`, the
+upstream installer writes that file and restarts the user portal. Step 4 restores
+the KISA routing for KDE file selection, ShojiWM casting and wlr screenshots.
+The backup made in step 4 can only contain the file present at that point.
 
 ```bash
 # In the checkout printed by the build script:
@@ -126,7 +132,7 @@ The private engine is a separate `wallpaper-engine` component requiring
 `--wallpaper-bundle`; it is not included in the default config copy.
 
 Before moving existing configs, installation checks required commands, Python
-NumPy/Pillow, compiled Qt shaders and the installed SDK's generic lock API.
+NumPy/Pillow, compiled Qt shaders and the installed SDK's lock and keyboard layout APIs.
 This catches missing setup steps, not every possible runtime/driver mismatch.
 The installer does not install dependency packages or authenticate any CLI.
 
@@ -139,7 +145,7 @@ and Ghostty paths only in the installed copies.
 Existing component directories are moved to a private backup beneath
 `$XDG_STATE_HOME/kisa-dotfiles/backups/` (default `~/.local/state`). The printed
 `manifest.json` maps every target to its backup. Upgrades preserve an existing
-shell `integrations.env`, `wallpapers.json` and `system-settings.json`; review
+shell `integrations.env`, `wallpapers.json`, `notification-policy.json`, `work-modes.json` and `system-settings.json`; review
 those local files yourself.
 Other local component changes remain in the backup, not merged into the new copy.
 
@@ -163,7 +169,8 @@ Live wallpapers use the private runtime from step 3 when present. Without it,
 an independently installed system engine is only a compatibility fallback and
 is not guaranteed to include these fixes. No precompiled engine binary is shipped.
 
-The session refreshes D-Bus activation variables and restarts portal services so
+The pinned compositor embeds xwayland-satellite. Install Xwayland 23.1+ and
+xcb-util-cursor. A separate satellite executable is optional. The session refreshes D-Bus activation variables and restarts portal services so
 applications do not inherit a previous desktop's display. Polkit uses the Arch KDE
 agent path in `src/index.tsx`; adapt it if using another distribution. Wi-Fi secrets
 require your own NetworkManager secret agent (for example KDE's networkmanagement
@@ -178,5 +185,5 @@ means that target did not exist before this install. Keep the manifest and backu
 until satisfied. No automatic removal command deletes your current configuration.
 
 Restoring user files does not downgrade system ShojiWM or undo dependency packages.
-Keep your previous system package if you need that rollback; the fork's system
+Keep your previous system package if you need that rollback; the upstream system
 installer and your package manager own those files.

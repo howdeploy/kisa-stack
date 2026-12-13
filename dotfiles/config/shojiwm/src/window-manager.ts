@@ -4,7 +4,7 @@ import {
   createWindowState,
   dropWindowState,
   cubicBezier,
-  createManagedPoll,
+  createPoll,
   markManagedWindowDirty,
   markWindowDirty,
   read,
@@ -27,9 +27,10 @@ import {
 } from "shoji_wm";
 import type { ManagedWindowRect, WindowSizeConstraints } from "shoji_wm/types";
 import { gameMonitorForApp } from "./game-placement";
+import { layoutFromGrid, mapTiles, retainTiles, resizeTileLayout, splitTile, tileRects, type TileLayout, type TileRect } from "./tile-layout";
 import { playRectAnimation, stopRectAnimation, LAYOUT_TRANSITION_EASING, LAYOUT_TRANSITION_DURATION } from "./window-animation";
 import { startLayoutMelt } from "./effect/layout-melt";
-import { beginWorkspaceWave, finishWorkspaceWave, setWorkspaceWaveProgress, stopWorkspaceWave, WORKSPACE_WAVE_DURATION, WORKSPACE_WAVE_EASING } from "./effect/workspace-wave";
+import { beginWorkspaceWave, finishWorkspaceWave, runWorkspaceWaveTransition, setWorkspaceWaveProgress, stopWorkspaceWave, WORKSPACE_WAVE_DURATION, WORKSPACE_WAVE_EASING } from "./effect/workspace-wave";
 import { playWindowWave, windowWaveClosedProgress, WINDOW_DISSOLVE_DURATION } from "./effect/window-wave";
 import { updateDragJelly, stopDragJelly } from "./effect/window-drag-jelly";
 import { updateMonitorPortal, stopMonitorPortals } from "./effect/monitor-portal";
@@ -65,6 +66,7 @@ export const WINDOW_STATE_MINIMIZE_VISUAL_IDLE = createWindowState<boolean>(
 export const WINDOW_STATE_MAXIMIZED = createWindowState<boolean>("maximized", {
   default: false,
 });
+export const WINDOW_STATE_ANIMATES_GAME = createWindowState<boolean>("animatesGame", { default: false });
 export const WINDOW_STATE_FULLSCREEN = createWindowState<boolean>(
   "fullscreen",
   {
@@ -261,6 +263,7 @@ interface WorkspaceSnapshot {
   layout?: "grid";
   gridRowWeights?: number[];
   gridColumnWeights?: number[][];
+  tileLayout?: TileLayout | null;
   activeWindowId: string | null;
   scrollOffset: number;
   windows: WorkspaceWindowSnapshot[];
@@ -468,12 +471,22 @@ export function isSteamNotificationWindow(window: WaylandWindow): boolean {
 }
 
 function isPortalDialogWindow(window: WaylandWindow): boolean {
-  return window.appId() === "xdg-desktop-portal-gtk";
+  const appId = (window.appId() ?? "").toLowerCase();
+  // The iced picker shipped with xdg-desktop-portal-shojiwm may map without an app ID.
+  const title = window.title();
+  return appId.startsWith("xdg-desktop-portal-")
+    || appId.startsWith("org.freedesktop.impl.portal.")
+    || title === "ShojiWM — Pick a source" || title === "ShojiWM — ソースを選択"
+    || appId === "org.kde.kdialog"
+    || appId === "kdialog"
+    || appId === "luciole"
+    || appId === "zenity";
 }
 
 export function isFloatingUtilityWindow(window: WaylandWindow): boolean {
   const appId = (window.appId() ?? "").toLowerCase();
-  return isPictureInPictureWindow(window) || isPortalDialogWindow(window)
+  return isAnimatesDesktopWindow(window) || isAnimatesOverlayWindow(window)
+    || isPictureInPictureWindow(window) || isPortalDialogWindow(window)
     || isSteamNotificationWindow(window)
     || appId === "flameshot" || appId === "org.flameshot.flameshot"
     || appId === "pavucontrol" || appId === "org.pulseaudio.pavucontrol";
@@ -485,10 +498,55 @@ export function isMateEngineWindow(window: WaylandWindow): boolean {
   return window.appId() === "MateEngineX.x86_64";
 }
 
+export function isAnimatesDesktopWindow(window: WaylandWindow): boolean {
+  const id = window.appId();
+  return id === "AnimatesDesktop" || id === "animates-desktop" || id === "OpenANImates";
+}
+
+export function isAnimatesOverlayWindow(window: WaylandWindow): boolean {
+  return (window.title() ?? "").startsWith("Animates Overlay: ");
+}
+
+export function isGameWindow(window: WaylandWindow): boolean {
+  return gameMonitorForApp(window.appId(), COMPOSITOR.output.outputs) !== undefined;
+}
+
+function isBorderlessGameFullscreenCandidate(
+  window: WaylandWindow,
+  outputName?: string,
+): boolean {
+  if (!isGameWindow(window) || window.isTransient()) {
+    return false;
+  }
+  if (window.isFullscreen()) {
+    return true;
+  }
+  const title = (window.title() ?? "").trim();
+  if (title.length === 0) {
+    return false;
+  }
+  const output = outputName ? outputSnapshot()[outputName] : undefined;
+  const outputWidth = output?.resolution
+    ? output.resolution.width / output.scale
+    : 1920;
+  const outputHeight = output?.resolution
+    ? output.resolution.height / output.scale
+    : 1080;
+  const clientWidth = window.position.width;
+  const clientHeight = window.position.height;
+  return (
+    clientWidth >= Math.min(1000, outputWidth * 0.7) &&
+    clientHeight >= Math.min(600, outputHeight * 0.6)
+  );
+}
+
+const MOVE_DRAG_THRESHOLD_PX = 6;
+
 function canTileWindow(window: WaylandWindow): boolean {
   return window.isResizable() && !window.isTransient()
+    && !window.state[WINDOW_STATE_PINNED]()
     && !isFloatingUtilityWindow(window) && !isTelegramMediaViewer(window)
-    && !isMateEngineWindow(window);
+    && !isMateEngineWindow(window) && !isGameWindow(window);
 }
 
 export class HybridWindowManager {
@@ -507,6 +565,10 @@ export class HybridWindowManager {
   >();
   private currentMonitor: string;
   private isGrabbing = false;
+  private pendingMove: {
+    windowId: string;
+    startEvent: WindowMoveEvent;
+  } | null = null;
   private clientDrag: {
     window: WaylandWindow;
     startRect: { x: number; y: number; width: number; height: number };
@@ -560,6 +622,11 @@ export class HybridWindowManager {
     zone: SnapZone;
     rect: ManagedWindowRect;
   } | null = null;
+  // CSD clients (e.g. Telegram) keep drawing rounded corners under Super+F
+  // unless they receive the xdg_toplevel Maximized state; track windows where
+  // we temporarily asserted that hint so we can clear it on exit.
+  private readonly fullscreenChromeMaximizedHintWindowIds = new Set<string>();
+  private readonly pendingMaximizedHintEcho = new Map<string, boolean>();
 
   public constructor(
     naturalRootRect: (rect: WaylandWindow) => ManagedWindowRect,
@@ -774,7 +841,7 @@ export class HybridWindowManager {
 
   public onOpen(window: WaylandWindow) {
     this.trackWindowTileability(window);
-    if (!isMateEngineWindow(window)) {
+    if (!isMateEngineWindow(window) && !isAnimatesDesktopWindow(window)) {
       window.focus();
     }
     this.windowStack.add(window);
@@ -814,12 +881,14 @@ export class HybridWindowManager {
     const unsubscribeAppId = window.appId.subscribe(onChange);
     const unsubscribeTitle = window.title.subscribe(onChange);
     const unsubscribeConstraints = window.sizeConstraints.subscribe(onChange);
+    const unsubscribePinned = window.state[WINDOW_STATE_PINNED].subscribe(onChange);
     this.tileabilitySubscriptionsByWindowId.set(window.id, () => {
       unsubscribeResizable();
       unsubscribeTransient();
       unsubscribeAppId();
       unsubscribeTitle();
       unsubscribeConstraints();
+      unsubscribePinned();
     });
   }
 
@@ -908,18 +977,9 @@ export class HybridWindowManager {
       )[0]
       : undefined;
     const placementMonitor = gameMonitor ?? notificationMonitor;
-    const restoringWorkspace = this.findWorkspaceRestoringWindow(window);
-    let workspace =
-      restoringWorkspace
+    const workspace =
+      this.findWorkspaceRestoringWindow(window)
       ?? (placementMonitor ? this.workspaceForMonitor(placementMonitor) : this.getCurrentWorkspace());
-    if (!restoringWorkspace && workspace && !window.isTransient()
-      && window.appId()?.toLowerCase() === "canvastty") {
-      workspace = this.ensureWorkspace(workspace.monitor, 4);
-      this.switchWorkspaceTo(workspace.monitor, workspace.index, {
-        focusActiveAfter: false,
-        carryDraggedWindow: false,
-      });
-    }
     if (workspace) {
       restoredExistingWindow = workspace.addWindow(window, options);
       if (
@@ -952,12 +1012,21 @@ export class HybridWindowManager {
     // 1600x1000 output). SDL2 treats a fullscreen configure at the wrong size
     // as a failed switch and leaves fullscreen ~1s later, which is why the
     // first entry into fullscreen only sometimes took.
-    if (window.state[WINDOW_STATE_FULLSCREEN]() || window.isFullscreen()) {
+    const gameAutoFullscreen = Boolean(
+      gameMonitor &&
+      isBorderlessGameFullscreenCandidate(window, workspace?.monitor ?? gameMonitor),
+    );
+    if (window.state[WINDOW_STATE_FULLSCREEN]() || window.isFullscreen() || gameAutoFullscreen) {
       const fullscreenRect = this.fullscreenRectForWindow(window, gameMonitor ? workspace?.monitor : undefined);
       window.state[WINDOW_STATE_FULLSCREEN].set(true);
+      if (gameAutoFullscreen && !window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]()) {
+        window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME].set(false);
+        markWindowCompositionDirty(window);
+      }
       stopRectAnimation(window, WINDOW_STATE_RECT);
       window.state[WINDOW_STATE_RECT].set(fullscreenRect);
       workspace?.syncFloatingWindowRect(window, fullscreenRect);
+      workspace?.syncWindowVisibleOutputs(window);
     }
 
     if (restoredExistingWindow) {
@@ -996,11 +1065,20 @@ export class HybridWindowManager {
       return false;
     }
 
+    // Games route to the dedicated game monitor and must commit their real
+    // client size before layout runs; configuring early freezes tiny pre-commit
+    // splash/init dimensions.
+    const gameMonitor = gameMonitorForApp(window.appId(), COMPOSITOR.output.outputs);
+    if (gameMonitor) {
+      return true;
+    }
+
     // In floating mode, the client must choose its remembered or natural size
     // before the window can be centered. Applying the fallback rect to the
     // initial configure would overwrite that size and can make fixed-size
     // dialogs temporarily huge.
-    if (this.getCurrentWorkspace()?.isTiled !== true) {
+    const targetWorkspace = this.getCurrentWorkspace();
+    if (targetWorkspace?.isTiled !== true) {
       return true;
     }
 
@@ -1157,6 +1235,8 @@ export class HybridWindowManager {
     this.restoredDuringInitialConfigure.delete(window.id);
     this.deferredInitialLayoutWindowIds.delete(window.id);
     this.pendingInitialFocusByWindowId.delete(window.id);
+    this.fullscreenChromeMaximizedHintWindowIds.delete(window.id);
+    this.pendingMaximizedHintEcho.delete(window.id);
     this.untrackWindowTileability(window.id);
     this.windowStack.remove(window);
     for (const workspace of this.workspaces.values()) {
@@ -1198,7 +1278,7 @@ export class HybridWindowManager {
   }
 
   public onWindowResize(event: WindowResizeEvent) {
-    if (event.window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]()) return;
+    if (event.window.state[WINDOW_STATE_FULLSCREEN]() || event.window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]()) return;
     if (!read(event.window.isResizable)) {
       return;
     }
@@ -1230,7 +1310,29 @@ export class HybridWindowManager {
   }
 
   public onWindowMove(event: WindowMoveEvent) {
-    if (event.window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]()) return;
+    if (event.window.state[WINDOW_STATE_FULLSCREEN]() || event.window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]()) return;
+    if (event.phase === "start") {
+      this.pendingMove = { windowId: event.window.id, startEvent: event };
+      return;
+    }
+    if (this.pendingMove?.windowId === event.window.id) {
+      if (event.phase === "end" || event.phase === "cancel") {
+        this.pendingMove = null;
+        return;
+      }
+      if (Math.hypot(event.delta.x, event.delta.y) < MOVE_DRAG_THRESHOLD_PX) {
+        return;
+      }
+      const startEvent = this.pendingMove.startEvent;
+      this.pendingMove = null;
+      this.processWindowMove(startEvent);
+      this.processWindowMove(event);
+      return;
+    }
+    this.processWindowMove(event);
+  }
+
+  private processWindowMove(event: WindowMoveEvent) {
     const workspace = this.findWorkspaceForWindow(event.window);
     if (workspace?.isTiled && workspace.shouldTile(event.window)) {
       stopDragJelly(event.window);
@@ -1374,6 +1476,35 @@ export class HybridWindowManager {
     this.workspaceChangeBroadcaster?.();
   }
 
+  /**
+   * Brings a floating window to the desktop now shown on its own monitor,
+   * the way a dragged window is carried through a desktop switch. For a
+   * window that is there on every desktop. It never changes monitor.
+   */
+  public bringFloatingWindowToActiveWorkspace(window: WaylandWindow) {
+    const from = this.findWorkspaceForWindow(window);
+    if (
+      !from ||
+      this.isMovingWindow(window) ||
+      (from.isTiled && from.shouldTile(window)) ||
+      window.state[WINDOW_STATE_FULLSCREEN]() ||
+      window.state[WINDOW_STATE_MAXIMIZED]()
+    ) {
+      return;
+    }
+    const to = this.ensureWorkspace(from.monitor, this.getActiveWorkspaceIndex(from.monitor));
+    if (to === from) return;
+    const rect = window.state[WINDOW_STATE_RECT]();
+    from.removeFloatingWindow(window);
+    from.applyLayout();
+    cancelWorkspaceVisualAnimation(window);
+    to.adoptFloatingWindow(window, rect, true);
+    this.syncWorkspaceVisibility();
+    this.applyWorkspaceStackPolicy(from);
+    this.applyWorkspaceStackPolicy(to);
+    this.workspaceChangeBroadcaster?.();
+  }
+
   public setClientWindowDragging(window: WaylandWindow, dragging: boolean) {
     if (!isMateEngineWindow(window)) return;
     if (!dragging || this.isMovingWindow(window)) {
@@ -1417,6 +1548,9 @@ export class HybridWindowManager {
   }
 
   private cancelWindowDrag(window: WaylandWindow) {
+    if (this.pendingMove?.windowId === window.id) {
+      this.pendingMove = null;
+    }
     if (this.clientDrag?.window.id === window.id) this.endClientDrag();
     let cancelled = false;
     if (this.floatingDrag?.window.id === window.id) {
@@ -1644,6 +1778,13 @@ export class HybridWindowManager {
   }
 
   public onWindowMaximizeRequest(event: WindowMaximizeRequestEvent) {
+    if (
+      event.source === "api" &&
+      this.pendingMaximizedHintEcho.get(event.window.id) === event.maximized
+    ) {
+      this.pendingMaximizedHintEcho.delete(event.window.id);
+      return;
+    }
     const workspace = this.findWorkspaceForWindow(event.window);
     if (this.isGrabbing) {
       return;
@@ -1651,6 +1792,8 @@ export class HybridWindowManager {
 
     const window = event.window;
     if (window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]()) {
+      this.fullscreenChromeMaximizedHintWindowIds.delete(window.id);
+      this.pendingMaximizedHintEcho.delete(window.id);
       const restoreRect = window.state[WINDOW_STATE_FULLSCREEN_RESTORE_RECT]();
       window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME].set(false);
       window.state[WINDOW_STATE_FULLSCREEN_ALL_OUTPUTS].set(false);
@@ -1816,7 +1959,7 @@ export class HybridWindowManager {
     // user activations (dock/API, keybinds) may focus it. Clicks on its body
     // still focus it through the compositor, so menus and chat input work.
     if (
-      isMateEngineWindow(event.window) &&
+      (isMateEngineWindow(event.window) || isAnimatesDesktopWindow(event.window)) &&
       (event.source === "xdg-activation" || event.source === "xwayland")
     ) {
       return;
@@ -2101,11 +2244,21 @@ export class HybridWindowManager {
       if (!focused) {
         continue;
       }
+      const isGame = isGameWindow(focused);
       const nativeFullscreen = focused.state[WINDOW_STATE_FULLSCREEN]() &&
         !focused.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]();
       if (nativeFullscreen &&
           (!allOutputs || focused.state[WINDOW_STATE_FULLSCREEN_ALL_OUTPUTS]())) {
-        focused.unfullscreen();
+        if (focused.isFullscreen.peek()) {
+          focused.unfullscreen();
+        } else {
+          this.onWindowFullscreenRequest({
+            window: focused,
+            fullscreen: false,
+            source: "keybind",
+            timestamp: Date.now(),
+          }, false, false);
+        }
       } else {
         this.onWindowFullscreenRequest({
           window: focused,
@@ -2114,10 +2267,16 @@ export class HybridWindowManager {
             : !focused.state[WINDOW_STATE_FULLSCREEN](),
           source: "keybind",
           timestamp: Date.now(),
-        }, !nativeFullscreen, allOutputs);
+        }, !nativeFullscreen && !isGame, allOutputs);
       }
       return;
     }
+  }
+
+  public hasAnimatesGame(monitor: string): boolean {
+    return this.windowsOnMonitor(monitor).some(window =>
+      window.state[WINDOW_STATE_ANIMATES_GAME]() && window.state[WINDOW_STATE_FULLSCREEN]() &&
+      !window.state[WINDOW_STATE_MINIMIZED]() && window.state[WINDOW_STATE_WORKSPACE_VISIBLE]());
   }
 
   public dockOccluded(monitor: string, width: number, height: number): boolean {
@@ -2126,7 +2285,7 @@ export class HybridWindowManager {
     const left = output.position.x + (output.resolution.width / output.scale - width) / 2;
     const bottom = output.position.y + output.resolution.height / output.scale;
     return this.windowsOnMonitor(monitor).some((window) => {
-      if (isMateEngineWindow(window) || window.state[WINDOW_STATE_MINIMIZED]()) return false;
+      if (isMateEngineWindow(window) || isAnimatesDesktopWindow(window) || window.state[WINDOW_STATE_MINIMIZED]()) return false;
       const rect = window.state[WINDOW_STATE_RECT]();
       return read(rect.x) < left + width && read(rect.x) + read(rect.width) > left &&
         read(rect.y) < bottom && read(rect.y) + read(rect.height) > bottom - height;
@@ -2135,10 +2294,10 @@ export class HybridWindowManager {
 
   public hasChromeFullscreen(monitor: string): boolean {
     if (!outputSnapshot()[monitor]) return false;
-    // The shell also lowers its top panel for Minecraft's native F11 fullscreen.
+    // Lower the top panel for Super+F chrome-fullscreen and any fullscreen game.
     return this.windowsOnMonitor(monitor).some((window) =>
       (window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]() ||
-        (window.appId() === "com.mojang.minecraft" && window.state[WINDOW_STATE_FULLSCREEN]())) &&
+        ((window.state[WINDOW_STATE_ANIMATES_GAME]() || isGameWindow(window)) && window.state[WINDOW_STATE_FULLSCREEN]())) &&
       !window.state[WINDOW_STATE_MINIMIZED](),
     );
   }
@@ -2315,33 +2474,33 @@ export class HybridWindowManager {
 
     const fromWorkspace = this.ensureWorkspace(monitor, currentIndex);
     const toWorkspace = this.ensureWorkspace(monitor, targetIndex);
-    beginWorkspaceWave(monitor, direction);
     this.activeWorkspaceByMonitor.set(monitor, targetIndex);
 
-    for (const workspace of this.workspaces.values()) {
-      if (
-        workspace.monitor !== monitor ||
-        workspace === fromWorkspace || workspace === toWorkspace
-      ) {
-        continue;
+    runWorkspaceWaveTransition(monitor, direction, () => {
+      for (const workspace of this.workspaces.values()) {
+        if (
+          workspace.monitor !== monitor ||
+          workspace === fromWorkspace || workspace === toWorkspace
+        ) {
+          continue;
+        }
+        workspace.setVisible(workspace.isActive());
       }
-      workspace.setVisible(workspace.isActive());
-    }
 
-    // The output snapshot retains the old desktop; render only the new live scene.
-    fromWorkspace.setVisible(false);
-    toWorkspace.setVisible(true);
-    if (!this.isGrabbing) toWorkspace.refreshUsableAreaLayout();
-    toWorkspace.applyLayout({ animate: this.isGrabbing, spring: this.isGrabbing });
-    finishWorkspaceWave(monitor);
-    // Callers that explicitly want to focus a *different* window after the
-    // transition (e.g. dock activation) opt out of the implicit focus so the
-    // resulting onFocus callback chain does not stomp on their pan.
-    if (options.focusActiveAfter !== false) {
-      toWorkspace.focusActiveWindow();
-    }
-    this.applyWorkspaceStackPolicy(fromWorkspace);
-    this.applyWorkspaceStackPolicy(toWorkspace);
+      // The output snapshot retains the old desktop; render only the new live scene.
+      fromWorkspace.setVisible(false);
+      toWorkspace.setVisible(true);
+      if (!this.isGrabbing) toWorkspace.refreshUsableAreaLayout();
+      toWorkspace.applyLayout({ animate: this.isGrabbing, spring: this.isGrabbing });
+      // Callers that explicitly want to focus a *different* window after the
+      // transition (e.g. dock activation) opt out of the implicit focus so the
+      // resulting onFocus callback chain does not stomp on their pan.
+      if (options.focusActiveAfter !== false) {
+        toWorkspace.focusActiveWindow();
+      }
+      this.applyWorkspaceStackPolicy(fromWorkspace);
+      this.applyWorkspaceStackPolicy(toWorkspace);
+    });
   }
 
   public getCurrentWorkspace(): Workspace | undefined {
@@ -2929,7 +3088,7 @@ export class HybridWindowManager {
       workspace.findWindowById(target.windowId),
     );
     const window = workspace?.findWindowById(target.windowId);
-    if (!workspace || !window || isMateEngineWindow(window)) {
+    if (!workspace || !window || isMateEngineWindow(window) || isAnimatesDesktopWindow(window)) {
       return;
     }
 
@@ -3250,12 +3409,44 @@ export class HybridWindowManager {
     return fullscreenRectForOutput(window, outputName);
   }
 
+  private syncFullscreenChromeMaximizedHint(
+    window: WaylandWindow,
+    active: boolean,
+    wasFullscreenWithChrome: boolean,
+  ) {
+    if (isGameWindow(window)) {
+      return;
+    }
+    if (active) {
+      if (
+        window.decoration.peek().mode === "client" &&
+        !window.state[WINDOW_STATE_MAXIMIZED]() &&
+        !read(window.isMaximized) &&
+        !this.fullscreenChromeMaximizedHintWindowIds.has(window.id)
+      ) {
+        this.fullscreenChromeMaximizedHintWindowIds.add(window.id);
+        this.pendingMaximizedHintEcho.set(window.id, true);
+        window.maximize();
+      }
+      return;
+    }
+    const hadHint = this.fullscreenChromeMaximizedHintWindowIds.delete(window.id);
+    if (
+      !window.state[WINDOW_STATE_MAXIMIZED]() &&
+      (hadHint || (wasFullscreenWithChrome && read(window.isMaximized)))
+    ) {
+      this.pendingMaximizedHintEcho.set(window.id, false);
+      window.unmaximize();
+    }
+  }
+
   public onWindowFullscreenRequest(event: WindowFullscreenRequestEvent, withChrome = false, allOutputs = false) {
     if (this.isGrabbing) {
       return;
     }
     const window = event.window;
     const workspace = this.findWorkspaceForWindow(window);
+    const wasFullscreenWithChrome = window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]();
     console.info("fullscreen-transition", JSON.stringify({
       windowId: window.id,
       source: event.source,
@@ -3266,14 +3457,16 @@ export class HybridWindowManager {
       workspace: workspace ? { monitor: workspace.monitor, index: workspace.index } : null,
       nativeFullscreen: window.isFullscreen.peek(),
       fullscreen: window.state[WINDOW_STATE_FULLSCREEN](),
-      fullscreenWithChrome: window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME](),
+      fullscreenWithChrome: wasFullscreenWithChrome,
       clientRect: window.position,
       nativeRect: window.rect,
       managedRect: snapshotManagedRect(window.state[WINDOW_STATE_RECT]()),
       decoration: window.decoration.peek(),
     }));
-    window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME].set(event.fullscreen && withChrome);
+    const nextFullscreenWithChrome = event.fullscreen && withChrome;
+    window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME].set(nextFullscreenWithChrome);
     window.state[WINDOW_STATE_FULLSCREEN_ALL_OUTPUTS].set(event.fullscreen && allOutputs);
+    this.syncFullscreenChromeMaximizedHint(window, nextFullscreenWithChrome, wasFullscreenWithChrome);
     workspace?.syncWindowVisibleOutputs(window);
     markWindowCompositionDirty(window);
     this.setWindowMinimized(window, false, workspace);
@@ -3982,6 +4175,13 @@ export class Workspace {
   private readonly tileWidthByWindowId = new Map<string, number>();
   private gridRowWeights: number[] = [];
   private gridColumnWeights: number[][] = [];
+  private tileLayout: TileLayout | null = null;
+  private tileResizeSnapshot: { windowId: string; layout: TileLayout } | null = null;
+  private tileDragSnapshot: {
+    layout: TileLayout;
+    original: TileLayout | null;
+    rects: Map<string, TileRect>;
+  } | null = null;
   private restoredGridWeights: Pick<WorkspaceSnapshot, "gridRowWeights" | "gridColumnWeights"> | null = null;
   private gridResizeSnapshot: {
     windowId: string;
@@ -4135,7 +4335,10 @@ export class Workspace {
     } else if (restored && !this.isTiled) {
       window.state[WINDOW_STATE_RECT].set(
         restored.maximized ? this.maximizedRootRect(window)
-          : this.keepBelowPanel(restored.floatingRect ?? this.centeredFloatingRect(window)),
+          : this.clampFloatingRectToUsableArea(
+              window,
+              restored.floatingRect ?? this.centeredFloatingRect(window),
+            ),
       );
     } else if (this.isTiled && this.shouldTile(window)) {
       const initialRect = this.centeredFloatingRect(window);
@@ -4165,10 +4368,14 @@ export class Workspace {
       const contentRect =
         restored?.floatingRect ??
         this.viewportRectToFloatingContentRect(initialRect);
-      window.state[WINDOW_STATE_FLOATING_RECT].set(contentRect);
-      window.state[WINDOW_STATE_RECT].set(
+      const clampedViewportRect = this.clampFloatingRectToUsableArea(
+        window,
         this.floatingContentRectToViewportRect(contentRect),
       );
+      window.state[WINDOW_STATE_FLOATING_RECT].set(
+        this.viewportRectToFloatingContentRect(clampedViewportRect),
+      );
+      window.state[WINDOW_STATE_RECT].set(clampedViewportRect);
     } else {
       window.state[WINDOW_STATE_RECT].set(this.centeredFloatingRect(window));
     }
@@ -4227,6 +4434,8 @@ export class Workspace {
       window.state[WINDOW_STATE_TILE_REORDERING].set(false);
       if (this.draggingWindowId === window.id) {
         this.draggingWindowId = null;
+        if (this.tileDragSnapshot) this.tileLayout = this.tileDragSnapshot.original;
+        this.tileDragSnapshot = null;
         window.state[WINDOW_STATE_TILE_DRAGGING].set(false);
       }
       let nextFocus: WaylandWindow | null = null;
@@ -4274,6 +4483,8 @@ export class Workspace {
     }
     this.windows.splice(index, 1);
     this.draggingWindowId = null;
+    if (this.tileDragSnapshot) this.tileLayout = this.tileDragSnapshot.original;
+    this.tileDragSnapshot = null;
   }
 
   public removeFloatingWindow(window: WaylandWindow) {
@@ -4338,6 +4549,10 @@ export class Workspace {
     this.stopKineticScroll();
     this.activeWindowId = focused.id;
     this.markTileReordering(focused);
+    if (this.tileLayout !== null) {
+      const otherId = tileable[nextIndex].id;
+      this.tileLayout = mapTiles(this.tileLayout, (id) => id === focused.id ? otherId : id === otherId ? focused.id : id);
+    }
     this.moveTileWindowToIndex(focused, nextIndex);
     this.scrollToWindow(focused);
     this.applyLayout({ spring: true });
@@ -4613,9 +4828,16 @@ export class Workspace {
       }
       const rect = window.state[WINDOW_STATE_FLOATING_RECT]();
       if (rect) {
-        const viewportRect = this.keepBelowPanel(this.shouldTile(window)
+        const rawViewportRect = this.shouldTile(window)
           ? rect
-          : this.floatingContentRectToViewportRect(rect));
+          : this.floatingContentRectToViewportRect(rect);
+        const savedTooSmall =
+          window.isResizable() &&
+          (read(rawViewportRect.width) < 200 || read(rawViewportRect.height) < 150);
+        const viewportRect = this.clampFloatingRectToUsableArea(
+          window,
+          savedTooSmall ? this.centeredFloatingRect(window) : rawViewportRect,
+        );
         playRectAnimation(
           window,
           WINDOW_STATE_RECT,
@@ -4671,6 +4893,7 @@ export class Workspace {
 
     const tileable = this.tileableWindows();
     const animate = options.animate ?? true;
+    this.syncTileLayout();
     const suppressSSDRebuild = options.suppressSSDRebuild ?? true;
     const canSuppress = this.canSuppressLayoutSSDRebuild(tileable);
     const animationOptions =
@@ -4708,6 +4931,7 @@ export class Workspace {
 
     if (options.modeTransition) startLayoutMelt(this.monitor);
     const viewportRect = this.tileViewportRect();
+    const customRects = tileRects(this.tileLayout, snapshotManagedRect(viewportRect), TILE_GAP);
     this.lastAppliedTileViewportRect = snapshotManagedRect(viewportRect);
     const appliedRects: Record<string, ManagedWindowRect> = {};
     this.lastDraggingSlotRect = null;
@@ -4717,7 +4941,7 @@ export class Workspace {
         ? this.fullscreenRootRect(window)
         : window.state[WINDOW_STATE_MAXIMIZED]()
           ? this.maximizedRootRect(window)
-          : this.gridTileRect(index, tileable.length);
+          : customRects.get(window.id) ?? this.gridTileRect(index, tileable.length);
       appliedRects[window.id] = rect;
       if (window.id === this.draggingWindowId) {
         this.lastDraggingSlotRect = rect;
@@ -4772,6 +4996,11 @@ export class Workspace {
     const tileable = this.tileableWindows();
     const index = tileable.findIndex((window) => window.id === event.window.id);
     if (index < 0) {
+      return;
+    }
+
+    if (this.tileLayout !== null) {
+      this.resizeCustomTile(event);
       return;
     }
 
@@ -4845,6 +5074,36 @@ export class Workspace {
     return { min, max };
   }
 
+  private resizeCustomTile(event: WindowResizeEvent) {
+    if (event.phase === "cancel") {
+      if (this.tileResizeSnapshot?.windowId === event.window.id) {
+        this.tileLayout = this.tileResizeSnapshot.layout;
+        this.tileResizeSnapshot = null;
+      }
+      this.applyLayout({ animate: false });
+      return;
+    }
+    if (event.phase === "start" || this.tileResizeSnapshot?.windowId !== event.window.id) {
+      this.tileResizeSnapshot = { windowId: event.window.id, layout: this.tileLayout! };
+    }
+    this.activeWindowId = event.window.id;
+    const viewport = snapshotManagedRect(this.tileViewportRect());
+    const limits = (id: string, axis: "x" | "y") => {
+      const window = this.findWindowById(id);
+      return this.gridSizeLimits(window ? [window] : [], axis === "x" ? "width" : "height");
+    };
+    for (const axis of ["x", "y"] as const) {
+      const negative = axis === "x" ? event.edges.left : event.edges.top;
+      const positive = axis === "x" ? event.edges.right : event.edges.bottom;
+      if (!negative && !positive) continue;
+      const position = negative ? event.currentRect[axis] - TILE_GAP
+        : event.currentRect[axis] + event.currentRect[axis === "x" ? "width" : "height"];
+      this.tileLayout = resizeTileLayout(this.tileLayout!, event.window.id, viewport, TILE_GAP, axis, negative, position, limits);
+    }
+    if (event.phase === "end") this.tileResizeSnapshot = null;
+    this.applyLayout({ animate: false });
+  }
+
   private resizeGridBoundary(
     weights: number[], boundary: number,
     origin: number, extent: number, position: number,
@@ -4875,6 +5134,7 @@ export class Workspace {
     }
     this.activeWindowId = window.id;
     this.draggingWindowId = window.id;
+    this.captureTileDragLayout();
     const wasMaximized = window.state[WINDOW_STATE_MAXIMIZED]();
     window.state[WINDOW_STATE_MAXIMIZED].set(false);
     window.state[WINDOW_STATE_RESTORE_RECT].set(null);
@@ -4899,6 +5159,7 @@ export class Workspace {
     const visible = this.isActive();
     this.activeWindowId = window.id;
     this.draggingWindowId = window.id;
+    this.captureTileDragLayout();
     this.setTileWidthFromRect(window, rect, false);
     window.state[WINDOW_STATE_TILE_DRAGGING].set(true);
     this.syncWindowVisibleOutputs(window);
@@ -4940,10 +5201,7 @@ export class Workspace {
       this.beginTileDrag(window, rect);
     }
     this.activeWindowId = window.id;
-    this.moveTileWindowToIndex(
-      window,
-      this.tileInsertionIndexForPointer(window, pointerX, pointerY),
-    );
+    this.updateTileDragLayout(window, pointerX, pointerY);
     stopRectAnimation(window, WINDOW_STATE_RECT);
     window.state[WINDOW_STATE_RECT].set(rect);
     this.scrollToWindow(window);
@@ -4955,6 +5213,16 @@ export class Workspace {
       return;
     }
     this.draggingWindowId = null;
+    if (cancelled && this.tileDragSnapshot) this.tileLayout = this.tileDragSnapshot.original;
+    this.tileDragSnapshot = null;
+    if (!cancelled && this.tileLayout !== null) {
+      const ids = tileRects(this.tileLayout, snapshotManagedRect(this.tileViewportRect()), TILE_GAP).keys();
+      let index = 0;
+      for (const id of ids) {
+        const current = this.findWindowById(id);
+        if (current) this.moveTileWindowToIndex(current, index++);
+      }
+    }
     window.state[WINDOW_STATE_TILE_DRAGGING].set(false);
     this.syncWindowVisibleOutputs(window);
     window.state[WINDOW_STATE_WORKSPACE_OFFSET_Y].set(0);
@@ -5304,7 +5572,7 @@ export class Workspace {
       return;
     }
 
-    this.kineticScrollPoll = createManagedPoll(
+    this.kineticScrollPoll = createPoll(
       intervalMs,
       (handle) => {
         if (this.kineticScrollToken !== token || !this.isTiled) {
@@ -5323,7 +5591,7 @@ export class Workspace {
         lastTime = now;
         step(dtMs);
       },
-      "none",
+      { output: this.monitor, dirty: "none" },
     );
   }
 
@@ -5472,6 +5740,7 @@ export class Workspace {
       layout: "grid",
       gridRowWeights: this.gridRowWeights.slice(),
       gridColumnWeights: this.gridColumnWeights.map((weights) => weights.slice()),
+      tileLayout: this.tileLayout,
       activeWindowId: this.activeWindowId,
       scrollOffset: this.scrollOffset,
       windows: this.windows.map((window) => this.snapshotWindow(window)),
@@ -5483,6 +5752,9 @@ export class Workspace {
     this.isTiled = snapshot.layout === "grid" && snapshot.isTiled;
     this.gridRowWeights = snapshot.gridRowWeights?.slice() ?? [];
     this.gridColumnWeights = snapshot.gridColumnWeights?.map((weights) => weights.slice()) ?? [];
+    this.tileLayout = snapshot.tileLayout ?? null;
+    this.tileDragSnapshot = null;
+    this.tileResizeSnapshot = null;
     this.restoredGridWeights = snapshot.windows.length > 0 ? snapshot : null;
     this.gridResizeSnapshot = null;
     this.activeWindowId = snapshot.activeWindowId;
@@ -5618,26 +5890,69 @@ export class Workspace {
     return windows.find((window) => window.id === this.activeWindowId);
   }
 
-  private tileInsertionIndexForPointer(
-    window: WaylandWindow,
-    pointerX: number,
-    pointerY: number,
-  ): number {
+  private syncTileLayout() {
+    if (this.tileLayout === null || this.restoredWindowStateById.size > 0) return;
     const tileable = this.tileableWindows();
-    let nearest = Math.max(0, tileable.indexOf(window));
-    let distance = Infinity;
-    for (let index = 0; index < tileable.length; index++) {
-      const rect = this.gridTileRect(index, tileable.length);
-      const candidate = Math.hypot(
-        pointerX - read(rect.x) - read(rect.width) / 2,
-        pointerY - read(rect.y) - read(rect.height) / 2,
-      );
-      if (candidate < distance) {
-        distance = candidate;
-        nearest = index;
+    this.tileLayout = retainTiles(this.tileLayout, new Set(tileable.map((window) => window.id)));
+    const viewport = snapshotManagedRect(this.tileViewportRect());
+    for (const window of tileable) {
+      if (this.tileLayout === null) {
+        this.tileLayout = window.id;
+        continue;
       }
+      const rects = tileRects(this.tileLayout, viewport, TILE_GAP);
+      if (rects.has(window.id)) continue;
+      const index = tileable.indexOf(window);
+      const anchor = tileable[index - 1]?.id;
+      const target = anchor && rects.has(anchor) ? anchor : rects.keys().next().value!;
+      const rect = rects.get(target)!;
+      this.tileLayout = splitTile(this.tileLayout, target, window.id, rect.width >= rect.height ? "x" : "y", false);
     }
-    return nearest;
+  }
+
+  private captureTileDragLayout() {
+    this.syncTileLayout();
+    const tileable = this.tileableWindows();
+    const rects = this.tileLayout === null
+      ? new Map(tileable.map((window, index) => [window.id, snapshotManagedRect(this.gridTileRect(index, tileable.length))]))
+      : tileRects(this.tileLayout, snapshotManagedRect(this.tileViewportRect()), TILE_GAP);
+    const layout = this.tileLayout ?? layoutFromGrid(tileable.map((window) => window.id), rects);
+    this.tileDragSnapshot = layout === null ? null : { layout, original: this.tileLayout, rects };
+  }
+
+  private updateTileDragLayout(window: WaylandWindow, pointerX: number, pointerY: number) {
+    const snapshot = this.tileDragSnapshot;
+    if (!snapshot) return;
+    // Hit-test the original cells so the preview cannot chase the pointer.
+    for (const [id, rect] of snapshot.rects) {
+      if (pointerX < rect.x || pointerX >= rect.x + rect.width ||
+          pointerY < rect.y || pointerY >= rect.y + rect.height) continue;
+      if (id === window.id) {
+        this.tileLayout = snapshot.original;
+        return;
+      }
+      const x = (pointerX - rect.x) / rect.width;
+      const y = (pointerY - rect.y) / rect.height;
+      const horizontal = Math.min(x, 1 - x);
+      const vertical = Math.min(y, 1 - y);
+      if (Math.min(horizontal, vertical) >= 0.25) {
+        this.tileLayout = mapTiles(snapshot.layout, (current) => current === id ? window.id : current === window.id ? id : current);
+        return;
+      }
+      const axis = horizontal < vertical ? "x" : "y";
+      const base = retainTiles(snapshot.layout, new Set([...snapshot.rects.keys()].filter((current) => current !== window.id)));
+      if (base === null) return;
+      const layout = splitTile(base, id, window.id, axis, axis === "x" ? x < 0.5 : y < 0.5);
+      const rects = tileRects(layout, snapshotManagedRect(this.tileViewportRect()), TILE_GAP);
+      const fits = [id, window.id].every((current) => {
+        const target = this.findWindowById(current);
+        const area = rects.get(current);
+        return target && area && area.width >= this.gridSizeLimits([target], "width").min &&
+          area.height >= this.gridSizeLimits([target], "height").min;
+      });
+      if (fits) this.tileLayout = layout;
+      return;
+    }
   }
 
   private ensureGridWeights(count: number) {
@@ -5745,7 +6060,7 @@ export class Workspace {
     for (const window of this.floatingWindows()) {
       // Seating/drag owns this geometry, including negative client origins.
       // Preserve it through ordinary window and layer layout recalculations.
-      if (isMateEngineWindow(window)) {
+      if (isMateEngineWindow(window) || isAnimatesDesktopWindow(window) || isAnimatesOverlayWindow(window)) {
         this.syncFloatingWindowRect(window, window.state[WINDOW_STATE_RECT]());
         continue;
       }
@@ -5760,8 +6075,10 @@ export class Workspace {
         this.viewportRectToFloatingContentRect(
           this.centeredFloatingRect(window),
         );
-      window.state[WINDOW_STATE_FLOATING_RECT].set(contentRect);
-      const rect = this.keepBelowPanel(this.floatingContentRectToViewportRect(contentRect));
+      const rect = this.clampFloatingRectToUsableArea(
+        window,
+        this.floatingContentRectToViewportRect(contentRect),
+      );
       this.syncFloatingWindowRect(window, rect);
       if (animate && !immediateWindowIds?.has(window.id)) {
         playRectAnimation(
@@ -5857,9 +6174,51 @@ export class Workspace {
       height = Math.round(logicalHeight * 0.7);
     }
 
-    return {
+    return this.clampFloatingRectToUsableArea(window, {
       x: logicalX + (logicalWidth - width) / 2,
-      y: Math.max(logicalY, logicalY + (logicalHeight - height) / 2),
+      y: logicalY + (logicalHeight - height) / 2,
+      width,
+      height,
+    });
+  }
+
+  private clampFloatingRectToUsableArea(
+    window: WaylandWindow,
+    rect: ManagedWindowRect,
+  ): ManagedWindowRect {
+    if (
+      isMateEngineWindow(window) ||
+      isAnimatesDesktopWindow(window) ||
+      isAnimatesOverlayWindow(window) ||
+      isPictureInPictureWindow(window) ||
+      isSteamNotificationWindow(window) ||
+      window.state[WINDOW_STATE_FULLSCREEN]()
+    ) {
+      return rect;
+    }
+    const monitor = outputSnapshot()[this.monitor];
+    const usableRect = COMPOSITOR.layer.usableArea(this.monitor);
+    if (!usableRect && !monitor?.resolution) {
+      return this.keepBelowPanel(rect);
+    }
+    const logicalWidth =
+      usableRect?.width ?? monitor!.resolution!.width / monitor!.scale;
+    const logicalHeight =
+      usableRect?.height ?? monitor!.resolution!.height / monitor!.scale;
+    const logicalX = usableRect?.x ?? monitor!.position.x;
+    const logicalY = usableRect?.y ?? monitor!.position.y;
+
+    let width = read(rect.width);
+    let height = read(rect.height);
+    if (window.isResizable()) {
+      width = Math.min(width, logicalWidth);
+      height = Math.min(height, logicalHeight);
+    }
+    const maxX = logicalX + Math.max(0, logicalWidth - width);
+    const maxY = logicalY + Math.max(0, logicalHeight - height);
+    return {
+      x: clamp(read(rect.x), logicalX, maxX),
+      y: clamp(read(rect.y), logicalY, maxY),
       width,
       height,
     };
@@ -5913,12 +6272,14 @@ export class Workspace {
 
   private clampRectToViewport(rect: ManagedWindowRect): ManagedWindowRect {
     const viewport = this.tileViewportRect();
-    const width = read(rect.width);
-    const height = read(rect.height);
+    const viewportWidth = read(viewport.width);
+    const viewportHeight = read(viewport.height);
+    const width = Math.min(read(rect.width), viewportWidth);
+    const height = Math.min(read(rect.height), viewportHeight);
     const minX = read(viewport.x);
     const minY = read(viewport.y);
-    const maxX = minX + Math.max(0, read(viewport.width) - width);
-    const maxY = minY + Math.max(0, read(viewport.height) - height);
+    const maxX = minX + Math.max(0, viewportWidth - width);
+    const maxY = minY + Math.max(0, viewportHeight - height);
     return {
       x: clamp(read(rect.x), minX, maxX),
       y: clamp(read(rect.y), minY, maxY),
@@ -6160,7 +6521,7 @@ function insetRect(
   };
 }
 
-function snapshotManagedRect(rect: ManagedWindowRect): ManagedWindowRect {
+function snapshotManagedRect(rect: ManagedWindowRect): TileRect {
   return {
     x: read(rect.x),
     y: read(rect.y),

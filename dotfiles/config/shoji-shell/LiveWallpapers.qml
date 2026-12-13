@@ -10,6 +10,8 @@ Singleton {
     property bool available: false
     property bool nativeWave: false
     property bool active: false
+    property bool gamePaused: false
+    property var pausedFrames: ({})
     property bool busy: false
     readonly property bool revealing: uncover.running
     property bool capturing: false
@@ -37,6 +39,7 @@ Singleton {
     }
     function scan() { send("scan"); }
     function activeOn(outputName) { return active && !!Wallpapers.liveFor(outputName); }
+    function pausedFrameFor(outputName) { return gamePaused && pausedFrames[outputName] ? pausedFrames[outputName] : ""; }
     function syncWave(acknowledge) {
         if (!nativeWave) return;
         send("wave", { acknowledge: !!acknowledge, state: { active: busy, progress: progress,
@@ -211,7 +214,7 @@ Singleton {
     Timer {
         interval: Math.min(300000, 30000 * Math.pow(2, Math.min(root.restoreFailures, 4)))
         running: Wallpapers.ready && !!Wallpapers.document.live
-            && !root.active && !root.restoring && !root.busy && !Wallpapers.saving && !Wallpapers.targetOutput
+            && !root.active && !root.gamePaused && !root.restoring && !root.busy && !Wallpapers.saving && !Wallpapers.targetOutput
         repeat: true
         onTriggered: {
             if (!backend.running) backend.running = true;
@@ -255,6 +258,8 @@ Singleton {
                     } else if (message.event === "frozen") {
                         root.frozen();
                     } else if (message.event === "committed") {
+                        root.gamePaused = false;
+                        root.pausedFrames = ({});
                         root.active = message.active;
                         if (root.restoring) {
                             root.restoring = false;
@@ -263,10 +268,20 @@ Singleton {
                             Wallpapers.error = "";
                         }
                         if (root.busy && root.covered && root.pendingDocument && !root.rollingBack) root.reveal();
+                    } else if (message.event === "paused") {
+                        root.pausedFrames = message.frames || ({});
+                        root.gamePaused = true;
+                        root.active = false;
+                    } else if (message.event === "resumed") {
+                        root.gamePaused = false;
+                        root.pausedFrames = ({});
+                        root.active = !!message.active;
                     } else if (message.event === "error") {
                         root.active = message.active;
                         root.fail(message.message);
                     } else if (message.event === "stopped") {
+                        root.gamePaused = false;
+                        root.pausedFrames = ({});
                         root.active = false;
                         root.status = message.message;
                         Wallpapers.error = message.message;

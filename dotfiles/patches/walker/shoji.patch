@@ -1,3 +1,46 @@
+diff --git a/src/config.rs b/src/config.rs
+index cc6f45b..b3726a8 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -7,6 +7,8 @@ use crate::{keybinds::Action, state::set_error};
+ static LOADED_CONFIG: OnceLock<Walker> = OnceLock::new();
+ const DEFAULT_CONFIG: &str = include_str!("../resources/config.toml");
+ 
++pub type ItemTags = HashMap<String, HashMap<String, String>>;
++
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ pub struct EmergencyEntry {
+     pub text: String,
+@@ -41,6 +43,8 @@ pub struct Walker {
+     pub additional_theme_location: Option<String>,
+     pub placeholders: Option<HashMap<String, Placeholder>>,
+     pub columns: Option<HashMap<String, u32>>,
++    #[serde(default)]
++    pub item_tags: ItemTags,
+     pub page_jump_items: u32,
+     pub autoplay_videos: bool,
+     pub ext_background_effect_blur: bool,
+@@ -105,6 +109,8 @@ struct PartialWalker {
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub columns: Option<HashMap<String, u32>>,
+     #[serde(skip_serializing_if = "Option::is_none")]
++    pub item_tags: Option<ItemTags>,
++    #[serde(skip_serializing_if = "Option::is_none")]
+     pub page_jump_items: Option<u32>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub as_window: Option<bool>,
+@@ -312,6 +318,11 @@ impl Walker {
+         if let Some(v) = partial.columns {
+             self.columns = Some(v);
+         }
++        if let Some(v) = partial.item_tags {
++            for (provider, tags) in v {
++                self.item_tags.entry(provider).or_default().extend(tags);
++            }
++        }
+         if let Some(v) = partial.page_jump_items {
+             self.page_jump_items = v;
+         }
 diff --git a/src/main.rs b/src/main.rs
 index 3eea3da..6b145d7 100644
 --- a/src/main.rs
@@ -19,7 +62,6 @@ index 3eea3da..6b145d7 100644
          setup_css(get_theme());
  
 diff --git a/src/renderers/mod.rs b/src/renderers/mod.rs
-index cb6783e..0e130bb 100644
 --- a/src/renderers/mod.rs
 +++ b/src/renderers/mod.rs
 @@ -7,7 +7,7 @@ use crate::ui::window::{quit, with_window};
@@ -50,7 +92,7 @@ index cb6783e..0e130bb 100644
 +    }
 +
 +    if crate::state::get_theme() == "shoji"
-+        && let Some(kind) = crate::shoji::result_kind(item)
++        && let Some(kind) = crate::shoji::result_kind(item, &get_config().item_tags)
 +    {
 +        itembox.add_css_class(if item.provider == "desktopapplications" { "kind-application" } else { "kind-script" });
 +        let tag = Label::new(Some(kind));
@@ -166,14 +208,14 @@ index f10c9b4..ec6d5cd 100644
  pub fn select_up() {
 diff --git a/src/shoji.rs b/src/shoji.rs
 new file mode 100644
-index 0000000..65fad4a
 --- /dev/null
 +++ b/src/shoji.rs
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,297 @@
 +use gtk4::{Application, Builder, Button, EventControllerFocus, FlowBox, Image, Label, Window, glib, prelude::*};
 +use serde::Deserialize;
 +use std::process::{Command, Stdio};
 +use crate::protos::generated_proto::query::query_response::Item;
++use crate::config::ItemTags;
 +
 +pub fn result_icon(item: &Item) -> Option<&'static str> {
 +    match item.provider.as_str() {
@@ -189,13 +231,20 @@ index 0000000..65fad4a
 +    }
 +}
 +
-+pub fn result_kind(item: &Item) -> Option<&'static str> {
++pub fn result_kind<'a>(item: &Item, tags: &'a ItemTags) -> Option<&'a str> {
++    if let Some(tag) = configured_tag(tags, &item.provider, &item.identifier) {
++        return Some(tag);
++    }
 +    match item.provider.as_str() {
 +        "desktopapplications" => Some("Приложение"),
 +        provider if provider.starts_with("menus:")
 +            && item.actions.iter().any(|action| action == "menus:default") => Some("Скрипт"),
 +        _ => None,
 +    }
++}
++
++fn configured_tag<'a>(tags: &'a ItemTags, provider: &str, identifier: &str) -> Option<&'a str> {
++    tags.get(provider)?.get(identifier).map(|tag| tag.trim()).filter(|tag| !tag.is_empty())
 +}
 +
 +#[derive(Default, Deserialize)]
@@ -213,13 +262,16 @@ index 0000000..65fad4a
 +    icon: String,
 +    desktop: Option<String>,
 +    command: Option<String>,
++    tag: Option<String>,
 +    #[serde(default)]
 +    terminal: bool,
 +}
 +
 +impl Favorite {
-+    fn kind(&self) -> &'static str {
-+        if self.desktop.is_some() { "Приложение" } else { "Скрипт" }
++    fn kind<'a>(&'a self, tags: &'a ItemTags) -> &'a str {
++        self.tag.as_deref().map(str::trim).filter(|tag| !tag.is_empty())
++            .or_else(|| self.desktop.as_deref().and_then(|id| configured_tag(tags, "desktopapplications", id)))
++            .unwrap_or(if self.desktop.is_some() { "Приложение" } else { "Скрипт" })
 +    }
 +
 +    fn validate(&self) -> Result<(), String> {
@@ -330,7 +382,7 @@ index 0000000..65fad4a
 +        label.set_xalign(0.0);
 +        label.set_hexpand(true);
 +        label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-+        let tag = Label::new(Some(favorite.kind()));
++        let tag = Label::new(Some(favorite.kind(&crate::config::get_config().item_tags)));
 +        tag.add_css_class("item-kind");
 +        tag.set_valign(gtk4::Align::Center);
 +        content.append(&image);
@@ -390,36 +442,69 @@ index 0000000..65fad4a
 +
 +    #[test]
 +    fn result_tags_distinguish_commands_from_navigation() {
++        let tags = ItemTags::new();
 +        let mut item = Item::default();
 +        item.provider = "desktopapplications".into();
-+        assert_eq!(result_kind(&item), Some("Приложение"));
++        assert_eq!(result_kind(&item, &tags), Some("Приложение"));
 +        item.provider = "menus:system".into();
 +        item.actions = vec!["menus:default".into()];
-+        assert_eq!(result_kind(&item), Some("Скрипт"));
++        assert_eq!(result_kind(&item, &tags), Some("Скрипт"));
 +        item.actions = vec!["menus:open".into()];
-+        assert_eq!(result_kind(&item), None);
++        assert_eq!(result_kind(&item, &tags), None);
 +        item.provider = "files".into();
-+        assert_eq!(result_kind(&item), None);
++        assert_eq!(result_kind(&item, &tags), None);
 +        item.provider = "providerlist".into();
-+        assert_eq!(result_kind(&item), None);
++        assert_eq!(result_kind(&item, &tags), None);
 +    }
 +
 +    #[test]
 +    fn favorites_require_one_nonempty_target() {
++        let tags = ItemTags::new();
 +        let mut favorite = Favorite {
 +            label: "Terminal command".into(), icon: String::new(),
-+            desktop: None, command: Some("my-alias".into()), terminal: true,
++            desktop: None, command: Some("my-alias".into()), tag: None, terminal: true,
 +        };
 +        assert!(favorite.validate().is_ok());
-+        assert_eq!(favorite.kind(), "Скрипт");
++        assert_eq!(favorite.kind(&tags), "Скрипт");
 +        favorite.desktop = Some("app.desktop".into());
 +        assert!(favorite.validate().is_err());
 +        favorite.command = None;
 +        assert!(favorite.validate().is_err());
 +        favorite.terminal = false;
 +        assert!(favorite.validate().is_ok());
-+        assert_eq!(favorite.kind(), "Приложение");
++        assert_eq!(favorite.kind(&tags), "Приложение");
 +        favorite.desktop = Some(" ".into());
 +        assert!(favorite.validate().is_err());
++    }
++
++    #[test]
++    fn configured_tags_are_scoped_and_favorites_can_override_them() {
++        let tags = ItemTags::from([("desktopapplications".into(), std::collections::HashMap::from([
++            ("agent.desktop".into(), " AI agent ".into()),
++            ("blank.desktop".into(), "  ".into()),
++        ]))]);
++        let mut item = Item::default();
++        item.provider = "desktopapplications".into();
++        item.identifier = "agent.desktop".into();
++        assert_eq!(result_kind(&item, &tags), Some("AI agent"));
++        item.provider = "files".into();
++        assert_eq!(result_kind(&item, &tags), None);
++        item.provider = "desktopapplications".into();
++        item.identifier = "blank.desktop".into();
++        assert_eq!(result_kind(&item, &tags), Some("Приложение"));
++
++        let mut favorite = Favorite {
++            label: "Agent".into(), icon: String::new(), desktop: Some("agent.desktop".into()),
++            command: None, tag: None, terminal: false,
++        };
++        assert_eq!(favorite.kind(&tags), "AI agent");
++        favorite.tag = Some(" Local assistant ".into());
++        assert_eq!(favorite.kind(&tags), "Local assistant");
++        favorite.tag = Some(" ".into());
++        assert_eq!(favorite.kind(&tags), "AI agent");
++        favorite.desktop = None;
++        favorite.command = Some("my-script".into());
++        favorite.tag = Some("Automation".into());
++        assert_eq!(favorite.kind(&tags), "Automation");
 +    }
 +}

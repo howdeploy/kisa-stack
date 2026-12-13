@@ -25,9 +25,10 @@ libpipewire
 fontconfig
 libxcb
 xorg-xwayland
-xwayland-satellite
+xcb-util-cursor
 xdg-desktop-portal
 xdg-desktop-portal-gtk
+xdg-desktop-portal-kde
 xdg-desktop-portal-wlr
 quickshell
 qt6-base
@@ -63,6 +64,7 @@ python-numpy
 python-pillow
 flameshot
 grim
+xdg-user-dirs
 slurp
 tesseract
 tesseract-data-eng

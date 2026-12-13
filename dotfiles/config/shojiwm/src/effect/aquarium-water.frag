@@ -4,7 +4,7 @@ uniform float aquarium_phase;
 uniform float aquarium_plane;
 uniform vec2 aquarium_origin;
 uniform vec2 aquarium_extent;
-uniform vec2 aquarium_slosh;
+uniform float aquarium_slosh;
 uniform float aquarium_window_count;
 uniform vec4 aquarium_windows[16];
 
@@ -56,8 +56,8 @@ vec3 aquariumEnvironment(vec3 direction) {
 }
 
 float aquariumBeam(vec3 p, float t) {
-    float surface = sin(p.x * 4.2 + p.z * 8.0 + t * 9.0 + aquarium_slosh.x * 18.0)
-        + 0.55 * sin(p.x * 7.0 - p.z * 5.0 - t * 12.0 - aquarium_slosh.x * 12.0);
+    float surface = sin(p.x * 4.2 + p.z * 8.0 + t * 9.0 + aquarium_slosh * 18.0)
+        + 0.55 * sin(p.x * 7.0 - p.z * 5.0 - t * 12.0 - aquarium_slosh * 12.0);
     float ribbon = exp(-surface * surface * 5.0);
     return ribbon * exp(-max(0.0, 0.5 - p.y) * 1.8);
 }
@@ -98,8 +98,8 @@ void aquariumBubbles(vec3 origin, vec3 ray, float path, float aspect, float t,
                 vec2 centerXY = (id + 0.25 + seed * 0.50) * cellSize;
                 centerXY.y += aquarium_phase * 16.0 * cellSize.y;
                 centerXY.x += 0.018 * sin(t * (9.0 + float(depth)) + seed.y * TAU);
-                centerXY.y += aquarium_slosh.x * 0.75 * cos(z * 3.0);
-                centerXY.x += aquarium_slosh.x * 0.20 * sin(centerXY.y * 4.0 + z * 5.0);
+                centerXY.y += aquarium_slosh * 0.75 * cos(z * 3.0);
+                centerXY.x += aquarium_slosh * 0.20 * sin(centerXY.y * 4.0 + z * 5.0);
                 vec3 center = vec3(centerXY, z);
                 float radius = 0.0035 + 0.013 * seed.y * seed.y;
                 float softness = 0.0010 + abs(z - 0.38) * 0.009;
@@ -169,8 +169,8 @@ vec4 shader_main(EffectContext effect) {
     vec3 current = aquariumCurrent(origin + worldOffset, t) * 0.0065;
     // A standing water mode changes direction after the desktop wave has passed.
     float mode = cos(front.y * 3.14159265) * (0.65 + 0.35 * cos(front.x * 2.0));
-    current.y += aquarium_slosh.x * mode * 0.85;
-    current.x += aquarium_slosh.x * sin(front.y * 5.0 + front.x * 3.0) * 0.22;
+    current.y += aquarium_slosh * mode * 0.85;
+    current.x += aquarium_slosh * sin(front.y * 5.0 + front.x * 3.0) * 0.22;
     ray = normalize(ray + current);
 
     // Intersect the finite tank: side walls shorten the optical path near its edges.

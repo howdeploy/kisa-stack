@@ -10,6 +10,8 @@ Singleton {
         || Quickshell.screens[0] || null
     readonly property var rightOutput: Quickshell.screens.reduce((right, screen) =>
         !right || screen.x > right.x ? screen : right, null)
+    readonly property var leftOutput: Quickshell.screens.reduce((left, screen) =>
+        !left || screen.x < left.x ? screen : left, null)
     // Each entry owns its output and edge offsets. Add future arrangements here.
     readonly property var configuredLayouts: [
         { id: "empty", name: "Без виджетов", widgets: {} },
@@ -18,6 +20,10 @@ Singleton {
         } },
         { id: "gaming-home-zone", name: "Home Zone · Gaming", widgets: {
             "gaming-home": { output: "right", horizontal: "center", vertical: "center", x: 0, y: 0 }
+        } },
+        { id: "smart-home-voice", name: "Умный дом", widgets: {
+            voice: { output: "left", horizontal: "left", vertical: "bottom", x: 16, y: 16 },
+            lilygo: { output: "left", horizontal: "left", vertical: "bottom", x: 368, y: 16 }
         } },
         { id: "voice-input", name: "Ввод и голос", widgets: {
             voice: { output: "primary", horizontal: "left", vertical: "bottom", x: 16, y: 16 }
@@ -86,6 +92,7 @@ Singleton {
     }
     function screenFor(reference) {
         if (reference === "primary") return primaryOutput;
+        if (reference === "left") return leftOutput;
         if (reference === "right") return rightOutput;
         return Quickshell.screens.find(screen => screen.name === reference) || null;
     }

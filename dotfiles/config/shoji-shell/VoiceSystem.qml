@@ -33,6 +33,10 @@ Singleton {
         return value === "ready" ? Theme.accent : value === "unavailable" ? Theme.danger
             : value === "connecting" ? Theme.ink : Theme.muted;
     }
+    IpcHandler {
+        target: "voice"
+        function toggle(): void { root.setMode(root.mode === "window" ? "codex" : "window"); }
+    }
     function refresh() { if (enabled && !collector.running) collector.running = true; }
     function change(args) {
         if (!available || busy) return;

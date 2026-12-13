@@ -39,12 +39,21 @@ a remote image; browser integrations can download the image into a local cache.
 titles, account balances and provider output belong to the installing user.
 `system-settings.json` contains local device/display preferences and lock-wallpaper
 paths; it is ignored, excluded from source copies and preserved during upgrades. The
-same boundary applies to `notification-policy.json` and its chosen app exceptions.
+same boundary applies to `notification-policy.json` and `work-modes.json`.
+Work modes can change startup and running state for listed user services when applied.
+The optional LilyGO feed is executable code. Only configure a trusted local file.
 The voice adapter is disabled by default, uses a configurable local UNIX socket,
 and contains no selected chat, credentials, household address or device identifier.
 Chat titles and service telemetry received after opt-in stay local at runtime. The
 installer keeps live configuration outside the repository. It backs up replaced
 directories privately and never uploads their contents. Do not publish those backups.
+
+The [agent menu](voice.md#point-at-an-interface-element) has a separate opt-in.
+Opening it reads local AT-SPI text. Requesting an explanation sends the context
+to the selected Codex chat. Visible text can contain sensitive data even when
+password fields are excluded. The wallpaper supervisor reads local process
+arguments and Steam environment identifiers to detect games. Its still-frame
+cache and local logs may contain private content or paths.
 
 The local integration file is trusted shell code. Prefer CLI-owned credential
 stores rather than API keys in that file, process arguments, screenshots or launch

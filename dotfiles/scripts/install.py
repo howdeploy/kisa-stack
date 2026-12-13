@@ -97,11 +97,14 @@ def main():
                 if not shader.with_suffix(shader.suffix + ".qsb").is_file():
                     parser.error("Missing QML shader binaries; run scripts/build-shaders.sh first")
         if dst == config / "shojiwm" and not Path("/usr/lib/shojiwm/packages/shoji_wm").is_dir():
-            parser.error("Install the pinned ShojiWM fork and runtime first")
+            parser.error("Install the pinned upstream ShojiWM build and runtime first")
         if dst == config / "shojiwm":
             sdk = Path("/usr/lib/shojiwm/packages/shoji_wm/src/session-lock.ts")
             if not sdk.is_file() or "configureLockBackground" not in sdk.read_text():
                 parser.error("ShojiWM runtime lacks the lock-background API; rebuild/install the sources.json pin")
+            events = sdk.with_name("events.ts")
+            if not events.is_file() or "onKeyboardLayoutChange" not in events.read_text():
+                parser.error("ShojiWM SDK lacks keyboard layout events. Install the upstream pin in sources.json.")
     os.umask(0o077)
     backup_root = state / "kisa-dotfiles/backups"
     backup_root.mkdir(parents=True, exist_ok=True)
@@ -119,14 +122,14 @@ def main():
         dst.parent.mkdir(parents=True, exist_ok=True)
         try:
             if src.is_dir():
-                shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "integrations.env", "wallpapers.json", "system-settings.json", "notification-policy.json", "node_modules"))
+                shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "integrations.env", "wallpapers.json", "system-settings.json", "notification-policy.json", "work-modes.json", "node_modules"))
             else:
                 shutil.copy2(src, dst)
             if dst == config / "shojiwm":
                 dst.joinpath("node_modules").mkdir()
                 dst.joinpath("node_modules/shoji_wm").symlink_to("/usr/lib/shojiwm/packages/shoji_wm", target_is_directory=True)
             if dst == config / "shoji-shell" and previous.is_dir():
-                for name in ("integrations.env", "wallpapers.json", "system-settings.json", "notification-policy.json"):
+                for name in ("integrations.env", "wallpapers.json", "system-settings.json", "notification-policy.json", "work-modes.json"):
                     old = previous / name
                     if old.is_file() and not old.is_symlink():
                         shutil.copy2(old, dst / name)

@@ -18,7 +18,8 @@ FocusScope {
         { id: "connections", title: "Подключения", icon: "wifi", hint: "сеть интернет bluetooth wifi" },
         { id: "lock", title: "Блокировка", icon: "settings-lock", hint: "пароль таймер dpms бездействие" },
         { id: "appearance", title: "Обои и рабочий стол", icon: "image", hint: "оформление тема обои виджеты эффекты" },
-        { id: "notifications", title: "Уведомления", icon: "bell", hint: "тихий режим история не беспокоить" }
+        { id: "notifications", title: "Уведомления", icon: "bell", hint: "тихий режим история не беспокоить" },
+        { id: "modes", title: "Режимы работы", icon: "home-cpu", hint: "пресеты производительность умный дом сервисы модели tts голос" }
     ]
     property string displayedPage: SystemSettings.page
     readonly property bool fixedPage: displayedPage === "appearance" || displayedPage === "connections"
@@ -194,7 +195,8 @@ FocusScope {
                                 : window.displayedPage === "pointer" ? pointerPage
                                 : window.displayedPage === "audio" ? audioPage
                                 : window.displayedPage === "lock" ? lockPage
-                                : window.displayedPage === "notifications" ? notificationsPage : displaysPage
+                                : window.displayedPage === "notifications" ? notificationsPage
+                                : window.displayedPage === "modes" ? modesPage : displaysPage
                             onSourceComponentChanged: { if (scroll.contentItem) scroll.contentItem.contentY = 0; }
                         }
                     }
@@ -207,6 +209,7 @@ FocusScope {
                 }
                 RowLayout {
                     Layout.fillWidth: true
+                    visible: window.displayedPage !== "modes"
                     UiText {
                         Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 11
                         text: SystemSettings.error || (SystemSettings.busy ? "Сохранение…" : SystemSettings.status)
@@ -216,6 +219,11 @@ FocusScope {
                 }
             }
         }
+    }
+
+    Component {
+        id: modesPage
+        WorkModesSettings {}
     }
 
     Component {
@@ -587,15 +595,10 @@ FocusScope {
             }
             Group {
                 heading: "Яркость выбранного монитора"
-                Brightness { id: backlight; connector: displayPage.selected }
-                SettingsActionButton {
-                    text: backlight.busy ? "Чтение яркости…" : "Прочитать яркость"
-                    enabled: !!displayPage.output && !backlight.busy
-                    onClicked: backlight.query("get", 0)
-                }
-                UiText {
-                    text: "DDC/CI опрашивается только по кнопке, чтобы открытие раздела и выбор экрана не обращались к мониторам."
-                    Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.muted; font.pixelSize: 11
+                Brightness {
+                    id: backlight
+                    connector: displayPage.selected
+                    active: SystemSettings.opened && window.displayedPage === "displays"
                 }
                 SettingsRow {
                     label: displayPage.selected || "Монитор"

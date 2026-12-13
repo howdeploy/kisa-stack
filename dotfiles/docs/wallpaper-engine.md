@@ -4,6 +4,30 @@ Static wallpapers work without an external engine. Animated scenes/videos need
 the installing user's own Wallpaper Engine assets and Workshop content. The
 source build below supplies the renderer; it does not download Steam content.
 
+## Games and manual pause
+
+`live-wallpaper.py` checks for Steam games, active game-fps sessions and a
+manual pause flag every two seconds. A pause retires renderers and supplies
+still frames to the shell. FFmpeg can extract a video frame when needed.
+After all pause conditions clear, the supervisor waits eight seconds before
+restarting. This is separate from the renderer's per-output fullscreen pause.
+
+```bash
+shell_dir="${XDG_CONFIG_HOME:-$HOME/.config}/shoji-shell"
+python3 "$shell_dir/live-wallpaper.py" --pause
+python3 "$shell_dir/live-wallpaper.py" --resume
+# --toggle switches only the manual flag.
+```
+
+For Gaming Home Zone telemetry, use the installed `game-fps` path followed by
+`%command%` in Steam launch options. For a Minecraft launcher wrapper use
+`game-fps --minecraft` followed by the game command. MangoHud supplies FPS.
+Brotato (Steam 1942280) skips MangoHud and uses Gamescope when available
+at 1920×1080, 100 Hz. Adjust those reference values for your display.
+
+The wallpaper picker batches up to 16 thumbnail requests per process.
+Changing only the widget layout leaves the live wallpaper selection intact.
+
 ## Pinned sources
 
 `sources.json` records the engine base, mpv and NVIDIA codec-header revisions.

@@ -24,11 +24,23 @@ Scope {
         surfaceFormat.opaque: false
         color: LiveWallpapers.activeOn(root.output.name) ? "transparent" : "#454545"
         mask: Region {}
+        WallpaperImage {
+            anchors.fill: parent
+            visible: LiveWallpapers.gamePaused && !!LiveWallpapers.pausedFrameFor(root.output.name)
+            source: LiveWallpapers.pausedFrameFor(root.output.name)
+            framing: {
+                const live = Wallpapers.liveFor(root.output.name);
+                return live && live.crop ? ({ crop: live.crop }) : null;
+            }
+            outputRect: Qt.vector4d(root.output.x, root.output.y, root.output.width, root.output.height)
+            pixelRatio: root.output.devicePixelRatio || 1
+        }
         WallpaperTransition {
             id: wallpaperTransition
             anchors.fill: parent
             outputName: root.output.name
             visible: !LiveWallpapers.activeOn(root.output.name)
+                && !(LiveWallpapers.gamePaused && !!LiveWallpapers.pausedFrameFor(root.output.name))
         }
     }
     // The compositor samples wallpaper pixels here; widgets remain above the wave.
@@ -58,13 +70,15 @@ Scope {
             Region { item: nekoLoader.active && nekoLoader.enabled ? nekoLoader : null }
             Region { item: homeLoader.active && homeLoader.enabled ? homeLoader : null }
             Region { item: voiceLoader.active && voiceLoader.enabled ? voiceLoader : null }
+            Region { item: lilygoLoader.active && lilygoLoader.enabled ? lilygoLoader : null }
         }
         WidgetWaveLoader {
             id: homeLoader
             widgetId: "home"; output: root.output; transition: wallpaperTransition
             sourceComponent: HomeZone { shell: root.shell; output: root.output }
             // Keep the composition inside the usable desktop on smaller outputs.
-            scale: Math.min(1, (root.output.width - 32) / 852, (root.output.height - 152) / 690)
+            scale: Math.min(1, (root.output.width - 32) / 852,
+                (root.output.height - 152) / (homeLoader.item ? homeLoader.item.implicitHeight : 690))
             transformOrigin: Item.Center
         }
         WidgetWaveLoader {
@@ -78,11 +92,6 @@ Scope {
             id: limitsLoader
             widgetId: "limits"; output: root.output; transition: wallpaperTransition
             sourceComponent: AiLimitsWidget {}
-        }
-        WidgetWaveLoader {
-            id: voiceLoader
-            widgetId: "voice"; output: root.output; transition: wallpaperTransition
-            sourceComponent: VoiceDesktopWidget { shell: root.shell; output: root.output }
         }
         WidgetWaveLoader {
             id: musicLoader
@@ -101,6 +110,16 @@ Scope {
             id: vastLoader
             widgetId: "vast"; output: root.output; transition: wallpaperTransition
             sourceComponent: VastWidget {}
+        }
+        WidgetWaveLoader {
+            id: voiceLoader
+            widgetId: "voice"; output: root.output; transition: wallpaperTransition
+            sourceComponent: VoiceDesktopWidget { shell: root.shell; output: root.output }
+        }
+        WidgetWaveLoader {
+            id: lilygoLoader
+            widgetId: "lilygo"; output: root.output; transition: wallpaperTransition
+            sourceComponent: LilygoWidget {}
         }
         WidgetWaveLoader {
             id: githubLoader

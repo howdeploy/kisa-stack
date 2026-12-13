@@ -16,15 +16,25 @@ Bindings live in `shojiwm/src/index.tsx`; behavior lives in `src/window-manager.
 | `Super+I` | System settings on the output under the pointer |
 | `Super+L` | Lock the session |
 | `Super+W` | Wallpaper and widget preset picker |
+| `Super+Shift+W` | Preview a [screen effect](shaders.md) |
+| `Super+Shift+A` | Save the desktop under Pictures/Скриншоты and copy the PNG |
 | `Super+Shift+S` | Frozen-frame picker: Flameshot, active window or OCR |
 | `Super+MouseForward` | Screenshot editor on the current monitor; requires the pinned compositor's side-button support |
+| `MouseForward` | [Agent context](voice.md#point-at-an-interface-element) when enabled |
+| `Alt+V` | Switch dictation between the active field and agent when enabled |
+| `Super+P` | Toggle pinning |
+| `Super+Shift+F` | Toggle fullscreen across outputs |
 | `Super+Q` | Close focused window |
 | `Super+S` | Toggle tiling for the current workspace |
 | `Super+F` | Fullscreen with client chrome |
 | `Super+M` | Maximize/restore |
-| `Super+Left/Right` | Focus previous/next window |
+| `Super+Left/Right` or `Super+Ctrl+Left/Right` | Focus previous/next window |
 | `Super+Shift+Left/Right` | Reorder windows |
 | `Super+Shift+Right mouse button` | Resize a window; in tiling, move shared boundaries |
+| `Super+Shift+Up/Down` | Move the focused window to the previous/next workspace |
+| `Alt+1` through `Alt+4` | Select a persistent workspace on this output |
+| `Super+Ctrl+Shift+F` / `Super+Shift+T` | Toggle FPS counter / profiler |
+| Volume and mute keys | Adjust the default PipeWire sink in 5% steps or toggle mute |
 | `Super+Ctrl+Up/Down` | Switch workspace |
 | `Super+Shift+R` | Reload compositor configuration |
 | `Super+Shift+Q` | End compositor session (save your work first) |
@@ -33,10 +43,11 @@ Keyboard layouts are `us,ru`, toggled with Alt+Shift. Change the input configura
 for your languages and pointer/trackpad preferences. The public setup does not
 autostart a VPN or reference the author's application profiles.
 
-Drag an internal tiled window edge to redistribute width between neighbours in
-the same row, or height between adjacent rows. Corner drags adjust both axes.
-Client size limits constrain the split. Proportions survive a config reload;
-incompatible row/column weights reset when the grid shape changes.
+Use Super and drag a tile onto the central half of another tile to swap them.
+Drop near its left, right, top or bottom edge to split that tile in two.
+The preview uses the original rectangles and rejects splits below client minimums.
+Returning to the original tile restores the previous arrangement. Resize shared
+edges with Super+Shift and the right button. The split tree survives a reload.
 
 Moving a tile to a floating workspace restores its previous floating size. Without
 a valid saved size, it uses 60% of the target viewport width and 70% of its height,
@@ -66,7 +77,7 @@ image formats and uses Pillow to cache thumbnails.
 
 `Super+W` applies **both** the selected wallpaper and the selected widget preset,
 regardless of which row currently has keyboard focus. Preset cards include small
-layout previews; disabled integrations are filtered out. State is written to the
+layout previews of the configured widget sets. Disabled integrations stay unloaded on the desktop. State is written to the
 installed `shoji-shell/wallpapers.json`, not to the repository.
 
 | Preset | Widget set and position (when integrations are enabled) |
@@ -74,8 +85,9 @@ installed `shoji-shell/wallpapers.json`, not to the repository.
 | Empty / Без виджетов | No widgets; first in the picker and first-run default |
 | Home Zone | Animated clock mascots, calendar, local system profile and account tiles behind the existing opt-in flags |
 | Gaming Home Zone | Home dashboard and game/process telemetry on the rightmost output |
+| Smart home / Умный дом | Voice and optional LilyGO telemetry side by side on the leftmost output. See [adapters](widgets.md) |
 | Voice input / Ввод и голос | Voice service indicators and dictation-mode controls, gated by `SHOJI_ENABLE_VOICE=1` |
-| Default / Текущая раскладка | Limits top-left, sessions mid-left, Vast bottom-left, GitHub top-right, Hermes top-center, music and Neko bottom-right |
+| Default / Текущая раскладка | Limits top-left, sessions mid-left, Vast bottom-left, GitHub top-right, profile on the right, Hermes top-center, music and Neko bottom-right |
 | Bottom HUD / Hermes снизу | Hermes above the dock with chats opening upward; limits bottom-right with music above; GitHub top-right; sessions bottom-left; no Vast or Neko |
 
 These are different widget **sets**, not only different coordinates. Placement is
@@ -86,9 +98,28 @@ position appears. Preserve this lifecycle when adding presets.
 The optional weather panel is separate from the preset widget maps and is hidden
 for the empty preset. It requires two user-configured locations.
 
-Recognized Steam, Minecraft and OpenMW game windows initially use the leftmost
+Recognized Steam, Gamescope, Minecraft, OpenMW and selected PortProton game windows initially use the leftmost
 output; edit `shojiwm/src/game-placement.ts` to change this policy or add other
 app IDs. Minecraft fullscreen reserves 80 logical pixels for the dock.
+
+## Work modes
+
+Open `Super+I` → **Режимы работы**. Select a card to edit its service membership.
+A new preset starts with the currently running managed services. Changes to
+membership are saved in private `shoji-shell/work-modes.json`.
+
+**Applying a preset changes both running services and login startup.** The helper calls
+`systemctl --user` to enable and start included units and disable or stop
+excluded ones as needed. Review `MANAGED_SERVICES` in `work-modes.py` first.
+Only loaded units from that list participate. The desktop does not install them.
+
+| Starting preset | Intended service set |
+| --- | --- |
+| Performance | Divoom services only |
+| Smart home | Home Assistant, local voice and Ani, music, LilyGO, Hermes and Divoom |
+| Full | All managed units, including media and relay services |
+
+The smart-home wallpaper preset only changes widget placement. It never applies a service mode.
 
 ## Notifications
 
@@ -106,7 +137,9 @@ excluded from publication and preserved by the installer.
 `Super+L` uses Quickshell's Wayland session lock and PAM service `login` for the
 current user. Lock settings include a preview, per-output wallpaper, an idle-lock
 timer (10 minutes by default) and screen-power timeout while locked (5 minutes).
-Automatic locking requires the fork's DPMS API; manual locking remains available.
+Automatic locking requires DPMS support. While the tray reports the Sunshine
+playing icon, the shell suspends both idle timers. Manual lock remains available.
+This depends on tray icon detection. Check it on your system before relying on it.
 The preview uses a separate mock controller and does not authenticate.
 
 The optional native lock-scene integration draws the current animated wallpaper
@@ -130,7 +163,8 @@ lookup does not build or install those libraries automatically.
 `shoji-shell/Theme.qml` owns the Mocha palette, mauve accent and Noto Sans UI font.
 Walker has a matching CSS palette and the same fixed grain tile. The public Ghostty
 configuration uses `monospace`; select an installed font there if desired. The
-cursor uses `XCURSOR_THEME` or Adwaita; personal cursor assets are not bundled.
+cursor uses `XCURSOR_THEME` and `XCURSOR_SIZE` (Adwaita, 24 by default).
+The reference session uses Shoji-Glob at 72 px. Supply that theme separately.
 
 The `Shoji` icon theme inherits Papirus Dark. Add custom flat SVG app icons under
 `$XDG_DATA_HOME/icons/Shoji/scalable/apps/`, named for the application's `Icon=` value.
@@ -155,10 +189,14 @@ restart that shell when convenient. The dock maps GSR's `gsr-ui` app ID to its
 ## Launcher, terminal and optional tools
 
 Walker favorites live in `walker/favorites.toml`. Each item has `label`, optional
-`icon`, and exactly one of `desktop` or `command`. `terminal=true` runs a command in
+`icon` and `tag`, and exactly one of `desktop` or `command`. `terminal=true` runs a command in
 Ghostty through interactive Bash. Commands are trusted local code; do not paste
 credentials into them. Favorites are rows with explicit application/script tags,
 slightly stronger tints than ordinary results, and no hover tooltips.
+
+Set per-application labels in `[item_tags.desktopapplications]` in
+`walker/config.toml`. A favorite's own nonempty `tag` takes precedence.
+Rebuild Walker to load this version of the theme patch.
 
 Safe defaults include Terminal and Files. Commented examples cover Telegram,
 Brave and `codex-resume-ghostty`; install the corresponding applications first.
@@ -166,17 +204,19 @@ The author's Bluetooth recovery alias is not shipped because its exact device
 and privileged recovery actions are machine-specific.
 
 Ghostty's config retains the Mocha styling and physical-key EN/RU shortcuts. It
-expects zsh; change `command` and `shell-integration` together for another shell.
+leaves Ctrl+Enter to terminal apps and expects zsh. Change `command` and `shell-integration` together for another shell.
 The screenshot helpers need Flameshot, grim, Qt's `qtdiag6` and the portal setup.
-`Super+Shift+S` captures one cursor-free monitor frame before the picker takes focus,
-preserving open application menus. The frame stays behind the external selector
+`Super+Shift+S` freezes two views of the monitor before the picker takes focus.
+The checkbox switches cursor visibility without recapturing open menus. OCR always
+uses the cursor-free view. The frame stays behind the external selector
 until Flameshot maps its editor or the selected capture command exits. Escape or an
 outside click cancels the picker; arrows/Tab and Enter choose an action.
 The window action saves the visible desktop crop at the active window's bounds;
 menus extending beyond those bounds require region selection instead.
 OCR uses slurp, Pillow, Tesseract and the installed `rus`/`eng` language data, then
 copies text locally with wl-copy. It does not upload the image or save a temporary PNG.
-`Super+MouseForward` still opens Flameshot directly.
+`Super+MouseForward` opens Flameshot on the current monitor. The helper pipes
+its raw PNG through a temporary runtime file to wl-copy and removes it on exit.
 Brightness uses DDC/CI and `ddcutil`; grant access through your distribution's
 normal device rules if needed. It does not silently change permissions.
 

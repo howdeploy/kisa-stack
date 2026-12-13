@@ -52,6 +52,22 @@ def render_shader(image, filename, uniforms, windows=()):
             }
         """
         shader = (Path.home() / ".config/shojiwm/src/effect" / filename).read_text()
+        if filename == "snow.frag":
+            main_body = """
+                void main() {
+                    vec4 bg = texture2D(tex, uv);
+                    vec4 s = shader_main(EffectContext(uv, size,
+                        vec4(0.0, 0.0, size), vec4(0.0, 0.0, size)));
+                    gl_FragColor = vec4(mix(bg.rgb, s.rgb, s.a), 1.0);
+                }
+            """
+        else:
+            main_body = """
+                void main() {
+                    gl_FragColor = shader_main(EffectContext(uv, size,
+                        vec4(0.0, 0.0, size), vec4(0.0, 0.0, size)));
+                }
+            """
         fragment = """
             precision highp float;
             varying vec2 uv;
@@ -61,12 +77,7 @@ def render_shader(image, filename, uniforms, windows=()):
                 vec2 texture_uv; vec2 texture_size_px;
                 vec4 content_rect_px; vec4 frame_rect_px;
             };
-        """ + shader + """
-            void main() {
-                gl_FragColor = shader_main(EffectContext(uv, size,
-                    vec4(0.0, 0.0, size), vec4(0.0, 0.0, size)));
-            }
-        """
+        """ + shader + main_body
         program = compileProgram(compileShader(vertex, gl.GL_VERTEX_SHADER),
             compileShader(fragment, gl.GL_FRAGMENT_SHADER))
         gl.glUseProgram(program)
@@ -84,7 +95,12 @@ def render_shader(image, filename, uniforms, windows=()):
         for name, value in uniforms.items():
             location = gl.glGetUniformLocation(program, name)
             if isinstance(value, (list, tuple)):
-                gl.glUniform2f(location, *value)
+                if len(value) == 2:
+                    gl.glUniform2f(location, *value)
+                elif len(value) == 3:
+                    gl.glUniform3f(location, *value)
+                elif len(value) == 4:
+                    gl.glUniform4f(location, *value)
             else:
                 gl.glUniform1f(location, value)
         if filename == "aquarium-water.frag":
@@ -93,6 +109,24 @@ def render_shader(image, filename, uniforms, windows=()):
             bounds += [[0, 0, 0, 0]] * (16 - len(bounds))
             values = (ctypes.c_float * 64)(*(component for rect in bounds for component in rect))
             gl.glUniform4fv(gl.glGetUniformLocation(program, "aquarium_windows[0]"), 16, values)
+        elif filename == "snow.frag":
+            import math
+            bounds = list(windows[:8])
+            gl.glUniform1f(gl.glGetUniformLocation(program, "snow_win_count"), len(bounds))
+            bounds += [[0, 0, 0, 0]] * (8 - len(bounds))
+            rect_vals = (ctypes.c_float * 32)(*(c for rect in bounds for c in rect))
+            gl.glUniform4fv(gl.glGetUniformLocation(program, "snow_win_rect[0]"), 8, rect_vals)
+            cap0 = [[8.5, 10.5, 11.2, 9.8] if i < len(windows) else [0, 0, 0, 0] for i in range(8)]
+            cap1 = [[10.8, 11.5, 9.6, 8.2] if i < len(windows) else [0, 0, 0, 0] for i in range(8)]
+            gl.glUniform4fv(gl.glGetUniformLocation(program, "snow_win_cap0[0]"), 8,
+                (ctypes.c_float * 32)(*(c for v in cap0 for c in v)))
+            gl.glUniform4fv(gl.glGetUniformLocation(program, "snow_win_cap1[0]"), 8,
+                (ctypes.c_float * 32)(*(c for v in cap1 for c in v)))
+            floor_bins = [14.0 + 4.5 * math.sin(i * 0.25 + 0.5) + 2.0 * math.cos(i * 0.6) for i in range(32)]
+            gl.glUniform4fv(gl.glGetUniformLocation(program, "snow_floor[0]"), 8,
+                (ctypes.c_float * 32)(*floor_bins))
+            puffs = (ctypes.c_float * 128)(*([0.0] * 128))
+            gl.glUniform4fv(gl.glGetUniformLocation(program, "snow_puffs[0]"), 32, puffs)
         vertices = (ctypes.c_float * 8)(-1, -1, 1, -1, -1, 1, 1, 1)
         buffer = gl.glGenBuffers(1)
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, buffer)
@@ -164,18 +198,35 @@ def main():
                 size = tuple(max(1, round(value)) for value in scene.get("extent", desktop.size))
                 desktop = desktop.resize(size, Image.Resampling.LANCZOS)
         images["none"] = save_preview(desktop.copy(), directory / "none.png")
+        preview_base = desktop.copy()
+        preview_base.thumbnail((900, 600), Image.Resampling.LANCZOS)
+        orig_extent = scene.get("extent", list(desktop.size))
+        sx = preview_base.width / max(1, desktop.width)
+        sy = preview_base.height / max(1, desktop.height)
+        preview_windows = [
+            [w[0] * sx, w[1] * sy, w[2] * sx, w[3] * sy]
+            for w in scene.get("windows", [])
+            if len(w) >= 4
+        ]
         for name, filename, uniforms in [
             ("retro", "retro-screen.frag", {"rows": 768, "enabled": 1}),
             ("aquarium", "aquarium-water.frag", {
                 "aquarium_enabled": 1, "aquarium_phase": 0.173, "aquarium_plane": 2,
-                "aquarium_slosh": [0, 0],
+                "aquarium_slosh": 0.0,
                 "aquarium_origin": scene.get("origin", [0, 0]),
-                "aquarium_extent": scene.get("extent", list(desktop.size)),
+                "aquarium_extent": [orig_extent[0] * sx, orig_extent[1] * sy],
+            }),
+            ("snow", "snow.frag", {
+                "snow_time": 12.4, "snow_wind": 0.55, "snow_gust": 0.65,
+                "snow_opacity": 1.0,
+                "snow_extent": [orig_extent[0] * sx, orig_extent[1] * sy],
+                "snow_scroll": [140.0 * sx, 220.0 * sy],
+                "snow_pointer": [-1000.0, -1000.0, 0.0, 0.0],
             }),
         ]:
             try:
-                image = render_shader(desktop, filename, uniforms, scene.get("windows", []))
-                images[name] = save_preview(image, directory / (name + ".png"))
+                image = render_shader(preview_base, filename, uniforms, preview_windows)
+                images[name] = save_image(image, directory / (name + ".png"))
             except Exception as failure:
                 error += name + ": " + str(failure) + "; "
     except Exception as failure:

@@ -16,6 +16,7 @@ Item {
     property bool hasWallpaper: false
     property bool firstIsFront: true
     property bool transitioning: false
+    property bool layoutOnlyTransition: false
     property bool preparing: false
     property int pendingCaptures: 0
     signal prepareTransition()
@@ -35,9 +36,20 @@ Item {
     function loadRequested() {
         if (!initialized || !Wallpapers.ready || transitioning || preparing) return;
         if (LiveWallpapers.busy && !LiveWallpapers.covered) return;
-        if (hasWallpaper && front.source.toString() === effectiveSource
-                && JSON.stringify(front.framing) === JSON.stringify(effectiveFrame)
-                && displayedLayoutId === Wallpapers.layoutId) return;
+        const sameWallpaper = hasWallpaper && front.source.toString() === effectiveSource
+            && JSON.stringify(front.framing) === JSON.stringify(effectiveFrame);
+        if (sameWallpaper && displayedLayoutId === Wallpapers.layoutId) return;
+        if (sameWallpaper && displayedLayoutId !== Wallpapers.layoutId && !LiveWallpapers.covered) {
+            if (Wallpapers.targetOutput === outputName) return;
+            transitionLayoutId = Wallpapers.layoutId;
+            layoutOnlyTransition = true;
+            progress = 0;
+            preparing = true;
+            prepareTransition();
+            startPrepared();
+            return;
+        }
+        layoutOnlyTransition = false;
         back.framing = effectiveFrame;
         back.source = effectiveSource;
         maybeStart();
@@ -77,6 +89,13 @@ Item {
         animation.start();
     }
     function finish() {
+        if (layoutOnlyTransition) {
+            displayedLayoutId = transitionLayoutId;
+            transitioning = false;
+            layoutOnlyTransition = false;
+            Qt.callLater(loadRequested);
+            return;
+        }
         const previous = front;
         firstIsFront = !firstIsFront;
         hasWallpaper = true;
@@ -107,7 +126,7 @@ Item {
                 root.failedSource = "";
                 root.back.source = "";
                 Qt.callLater(root.loadRequested);
-            } else root.maybeStart();
+            } else Qt.callLater(root.loadRequested);
         }
     }
     Connections {
@@ -120,8 +139,8 @@ Item {
         source: Wallpapers.fallback
         outputRect: root.outputRect
         pixelRatio: root.output ? root.output.devicePixelRatio : 1
-        capture: root.preparing || root.transitioning
-        visible: root.firstIsFront && !root.transitioning
+        capture: (root.preparing || root.transitioning) && !root.layoutOnlyTransition
+        visible: root.firstIsFront && (!root.transitioning || root.layoutOnlyTransition)
         onStatusChanged: {
             if (status === Image.Error) root.imageFailed(first);
             root.maybeStart();
@@ -132,8 +151,8 @@ Item {
         anchors.fill: parent
         outputRect: root.outputRect
         pixelRatio: root.output ? root.output.devicePixelRatio : 1
-        capture: root.preparing || root.transitioning
-        visible: !root.firstIsFront && !root.transitioning
+        capture: (root.preparing || root.transitioning) && !root.layoutOnlyTransition
+        visible: !root.firstIsFront && (!root.transitioning || root.layoutOnlyTransition)
         onStatusChanged: {
             if (status === Image.Error) root.imageFailed(second);
             root.maybeStart();
@@ -142,7 +161,7 @@ Item {
     ShaderEffect {
         id: wave
         anchors.fill: parent
-        visible: root.transitioning
+        visible: root.transitioning && !root.layoutOnlyTransition
         blending: false
         property var oldImage: root.front.texture
         property var newImage: root.back.texture

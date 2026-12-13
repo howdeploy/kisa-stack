@@ -92,6 +92,9 @@ keybind = f2=prompt_surface_title
 keybind = super+ctrl+bracket_left=goto_split:previous
 keybind = super+ctrl+bracket_right=goto_split:next
 
+# Let terminal agents handle Ctrl+Enter instead of toggling fullscreen.
+keybind = ctrl+enter=unbind
+
 # Layout-independent terminal Ctrl shortcuts
 keybind = ctrl+key_a=text:\x01
 keybind = ctrl+key_b=text:\x02

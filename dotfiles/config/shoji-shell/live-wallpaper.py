@@ -6,8 +6,8 @@ import math
 import os
 from pathlib import Path
 import re
-import selectors
 import shutil
+import selectors
 import signal
 import socket
 import subprocess
@@ -180,6 +180,149 @@ def renderer_key(layer):
     return json.dumps({k: layer.get(k) for k in ('mode', 'outputs', 'path', 'crop')}, sort_keys=True)
 
 
+MAX_LOG_BYTES = 2 * 1024 * 1024
+TRIM_LOG_TAIL_BYTES = 64 * 1024
+GAME_CHECK_INTERVAL = 2.0
+RESUME_DELAY = 8.0
+IGNORED_STEAM_APP_IDS = {'0', '431960'}
+STEAM_HELPER_COMMS = {'steam', 'steamwebhelper', 'steam-runtime-l', 'srt-bwrap'}
+
+
+def pause_flag(runtime=None):
+    base = Path(runtime) if runtime is not None else Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+    return base / 'shoji-live-wallpaper.pause'
+
+
+def steam_game_running():
+    try:
+        entries = os.listdir('/proc')
+    except OSError:
+        return False
+    for entry in entries:
+        if not entry.isdecimal():
+            continue
+        try:
+            raw = Path(f'/proc/{entry}/cmdline').read_bytes()
+        except OSError:
+            continue
+        if b'SteamLaunch' in raw and b'AppId=' in raw:
+            args = [part.decode('utf-8', errors='replace') for part in raw.split(b'\0') if part]
+            if 'SteamLaunch' in args:
+                for arg in args:
+                    if arg.startswith('AppId='):
+                        app_id = arg.split('=', 1)[1]
+                        if app_id.isdecimal() and app_id not in IGNORED_STEAM_APP_IDS:
+                            return True
+        try:
+            comm = Path(f'/proc/{entry}/comm').read_text(errors='replace').strip()
+            if comm in STEAM_HELPER_COMMS:
+                continue
+            env_raw = Path(f'/proc/{entry}/environ').read_bytes()
+        except OSError:
+            continue
+        if b'SteamAppId=' not in env_raw and b'SteamGameId=' not in env_raw:
+            continue
+        for item in env_raw.split(b'\0'):
+            if item.startswith((b'SteamAppId=', b'SteamGameId=')):
+                app_id = item.split(b'=', 1)[1].decode('utf-8', errors='replace').strip()
+                if app_id.isdecimal() and app_id not in IGNORED_STEAM_APP_IDS:
+                    return True
+    return False
+
+
+def game_fps_session_running(runtime):
+    root = runtime / 'shoji-shell' / 'game-fps'
+    if not root.is_dir():
+        return False
+    for path in root.glob('game-*/session.json'):
+        try:
+            metadata = json.loads(path.read_text())
+            pid = int(metadata['pid'])
+            stat = Path(f'/proc/{pid}/stat').read_text()
+            identity = stat[stat.rfind(')') + 2:].split()[19]
+            if identity == str(metadata['identity']):
+                return True
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+    return False
+
+
+def still_frame(layer):
+    folder = Path(layer.get('path', '')).resolve()
+    if not folder.is_dir():
+        return ''
+    try:
+        project = json.loads((folder / 'project.json').read_text())
+    except (OSError, ValueError, TypeError):
+        return ''
+    kind = str(project.get('type', '')).lower()
+    source = None
+    if kind == 'video':
+        candidate = (folder / str(project.get('file', ''))).resolve()
+        if candidate.is_relative_to(folder) and candidate.is_file():
+            source = candidate
+    if source is None:
+        candidate = (folder / str(project.get('preview', 'preview.jpg'))).resolve()
+        if candidate.is_relative_to(folder) and candidate.is_file():
+            source = candidate
+    if source is None:
+        return ''
+    if source.suffix.lower() in ('.jpg', '.jpeg', '.png', '.webp'):
+        return source.as_uri()
+    cache_dir = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'shoji-shell' / 'live-pause'
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = cache_dir / f'{folder.name}.jpg'
+    try:
+        if cached.is_file() and cached.stat().st_mtime >= source.stat().st_mtime and cached.stat().st_size > 0:
+            return cached.as_uri()
+    except OSError:
+        pass
+    tmp = cache_dir / f'{folder.name}.tmp.jpg'
+    try:
+        result = subprocess.run(
+            ['ffmpeg', '-y', '-v', 'error', '-i', str(source), '-frames:v', '1', '-q:v', '2', str(tmp)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        if result.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0:
+            tmp.replace(cached)
+            return cached.as_uri()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        tmp.unlink(missing_ok=True)
+    return ''
+
+
+def still_frames_for(layers):
+    frames = {}
+    for layer in layers.values():
+        uri = still_frame(layer)
+        if not uri:
+            continue
+        for output in layer.get('visibleOutputs') or layer.get('outputs') or []:
+            frames[output] = uri
+    return frames
+
+
+def should_pause(runtime):
+    return pause_flag(runtime).exists() or steam_game_running() or game_fps_session_running(runtime)
+
+
+def trim_log(path):
+    try:
+        if path.stat().st_size <= MAX_LOG_BYTES:
+            return
+        with path.open('rb') as src:
+            src.seek(-TRIM_LOG_TAIL_BYTES, os.SEEK_END)
+            tail = src.read()
+        newline = tail.find(b'\n')
+        if newline != -1:
+            tail = tail[newline + 1:]
+        with path.open('wb') as dst:
+            dst.write(tail)
+    except OSError:
+        pass
+
+
 def launch(layer, assets, logs):
     screens = layer['outputs']
     environment = crop_environment(layer)
@@ -196,12 +339,14 @@ def launch(layer, assets, logs):
                        LD_LIBRARY_PATH=os.pathsep.join(filter(None, (
                            str(libraries), str(runtime), environment.get('LD_LIBRARY_PATH', '')))))
     command = [executable, '--layer', 'background', '--fps', '30',
-               '--silent', '--disable-mouse', '--assets-dir', assets]
+               '--silent', '--noautomute', '--no-audio-processing', '--disable-mouse', '--assets-dir', assets]
     command += (['--screen-span', ','.join(screens)] if len(screens) > 1 else ['--screen-root', screens[0]])
     command += ['--bg', layer['path'], '--scaling', 'fill', '--clamp', 'border']
-    with (logs / 'live-wallpaper.log').open('a') as log:
+    log_path = logs / 'live-wallpaper.log'
+    trim_log(log_path)
+    with log_path.open('a') as log:
         if not private_engine.is_file():
-            print('System engine fallback: the dotfiles memory/crop patches are not guaranteed. Build the private runtime.', file=log)
+            print('System engine fallback: private patches are not guaranteed.', file=log)
         print(time.strftime('\n%Y-%m-%d %H:%M:%S'), 'Starting:', ' '.join(command), file=log, flush=True)
         # A stuck decoder may ignore TERM; it must not outlive its supervisor.
         return subprocess.Popen(['setpriv', '--pdeathsig', 'KILL', '--', *command], stdin=subprocess.DEVNULL,
@@ -224,9 +369,13 @@ def serve():
             time.sleep(0.1)
     logs = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'shoji-shell'
     logs.mkdir(parents=True, exist_ok=True)
-    current, candidates = {}, {}
+    current, current_layers, candidates = {}, {}, {}
     retiring = {}
     pending = None
+    paused_layers = {}
+    game_paused = False
+    last_game_check = 0.0
+    resume_after = 0.0
     before = set()
     deadline = 0
     prepare_timeout = 45
@@ -277,26 +426,55 @@ def serve():
                             before = {layer['id'] for layer in state['layers']}
                             layers = render_layers(selection, outputs, items, assets)
                             pending = {renderer_key(layer): layer for layer in layers}
-                            queue = [key for key in pending if key not in current or current[key].poll() is not None]
-                            if queue:
-                                waiting = queue.pop(0)
-                                candidates[waiting] = launch(pending[waiting], assets, logs)
-                            prepare_timeout = 120 if request.get('restore') is True else 45
-                            deadline = time.monotonic() + prepare_timeout
-                            ready = not candidates
-                            if ready:
+                            resume_after = 0.0
+                            if pending and should_pause(runtime):
+                                queue = []
+                                ready = True
                                 emit('ready')
+                            else:
+                                paused_layers = {}
+                                game_paused = False
+                                queue = [key for key in pending if key not in current or current[key].poll() is not None]
+                                if queue:
+                                    waiting = queue.pop(0)
+                                    candidates[waiting] = launch(pending[waiting], assets, logs)
+                                prepare_timeout = 120 if request.get('restore') is True else 45
+                                deadline = time.monotonic() + prepare_timeout
+                                ready = not candidates
+                                if ready:
+                                    emit('ready')
                         elif action == 'commit':
                             if pending is None or not ready:
                                 raise ValueError('Новые обои ещё не готовы')
-                            for key in list(current):
-                                if key not in pending:
-                                    retire(current.pop(key), retiring)
-                            current.update(candidates)
-                            candidates = {}
-                            pending = None
-                            ready = False
-                            emit('committed', active=bool(current))
+                            if pending and should_pause(runtime):
+                                for process in current.values():
+                                    retire(process, retiring)
+                                for process in candidates.values():
+                                    retire(process, retiring)
+                                current = {}
+                                current_layers = {}
+                                candidates = {}
+                                paused_layers = dict(pending)
+                                pending = None
+                                ready = False
+                                game_paused = True
+                                resume_after = 0.0
+                                emit('committed', active=False)
+                                emit('paused', active=False, frames=still_frames_for(paused_layers))
+                            else:
+                                for key in list(current):
+                                    if key not in pending:
+                                        retire(current.pop(key), retiring)
+                                        current_layers.pop(key, None)
+                                current.update(candidates)
+                                current_layers.update(pending)
+                                candidates = {}
+                                pending = None
+                                ready = False
+                                paused_layers = {}
+                                game_paused = False
+                                resume_after = 0.0
+                                emit('committed', active=bool(current))
                         elif action == 'cancel':
                             for process in candidates.values(): retire(process, retiring)
                             candidates = {}
@@ -345,7 +523,33 @@ def serve():
             if any(process.poll() is not None for process in current.values()):
                 for process in current.values(): retire(process, retiring)
                 current = {}
+                current_layers = {}
                 emit('stopped', message='Движок завершился. Серый фон до восстановления видеообоев.')
+            now = time.monotonic()
+            if pending is None and not candidates and now - last_game_check >= GAME_CHECK_INTERVAL:
+                last_game_check = now
+                if should_pause(runtime):
+                    resume_after = 0.0
+                    if not game_paused and current:
+                        paused_layers = dict(current_layers)
+                        frames = still_frames_for(paused_layers)
+                        emit('paused', active=False, frames=frames)
+                        for process in current.values():
+                            retire(process, retiring)
+                        current = {}
+                        current_layers = {}
+                        game_paused = True
+                elif game_paused:
+                    if resume_after == 0.0:
+                        resume_after = now + RESUME_DELAY
+                    elif now >= resume_after:
+                        resume_after = 0.0
+                        for key, layer in paused_layers.items():
+                            current[key] = launch(layer, assets, logs)
+                            current_layers[key] = layer
+                        paused_layers = {}
+                        game_paused = False
+                        emit('resumed', active=bool(current), frames={})
             reap(retiring)
     finally:
         for process in [*candidates.values(), *current.values(), *retiring]: stop(process)
@@ -358,6 +562,19 @@ def serve():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--pause']:
+        pause_flag().write_text('manual\n')
+        sys.exit(0)
+    if sys.argv[1:] == ['--resume']:
+        pause_flag().unlink(missing_ok=True)
+        sys.exit(0)
+    if sys.argv[1:] == ['--toggle']:
+        flag = pause_flag()
+        if flag.exists():
+            flag.unlink(missing_ok=True)
+        else:
+            flag.write_text('manual\n')
+        sys.exit(0)
     try:
         serve()
     except (OSError, ValueError, RuntimeError, KeyError) as error:

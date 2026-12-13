@@ -33,7 +33,7 @@ Scope {
                     } }) + "\n");
                     write(JSON.stringify({ method: "mateengine.shell", params: {
                         monitor: screenShell.output.name,
-                        visible: dockPill.visible && dockPill.y < dockWindow.height,
+                        visible: dockWindow.visible && dockPill.visible && dockPill.y < dockWindow.height,
                         dock: {
                             x: (screenShell.output.width - dockWindow.width) / 2,
                             y: screenShell.output.height - dockWindow.height,
@@ -45,13 +45,14 @@ Scope {
                 }
                 onConnectionStateChanged: {
                     if (connected) refresh();
-                    else { dockWindow.occluded = false; dockWindow.nearby = false; dockWindow.petSeated = false; screenShell.chromeFullscreen = false; }
+                    else { dockWindow.gameFullscreen = false; dockWindow.occluded = false; dockWindow.nearby = false; dockWindow.petSeated = false; screenShell.chromeFullscreen = false; }
                 }
                 parser: SplitParser {
                     onRead: data => {
                         try {
                             const message = JSON.parse(data);
                             if (message.id === 1 && message.result) {
+                                dockWindow.gameFullscreen = message.result.gameFullscreen === true;
                                 dockWindow.occluded = message.result.occluded === true;
                                 dockWindow.nearby = message.result.nearby === true;
                                 dockWindow.petSeated = message.result.petSeated === true;
@@ -71,7 +72,7 @@ Scope {
     Timer {
         interval: 1000; repeat: true
         running: !dockConnection.item || !dockConnection.item.connected
-        // Quickshell 0.3.1 keeps a failed socket; recreate it before retrying.
+        // Recreate the failed socket before retrying.
         onTriggered: { dockConnection.active = false; dockConnection.active = true; }
     }
 
@@ -129,8 +130,18 @@ Scope {
             Region { item: clockPill }
             Region { item: rightPills }
         }
+        // Ani's knocks on the screen (KnockShake): each piece of the bar has its own body.
+        ShakeBody { id: shakeWorkspace; heft: 0.9; canFall: true; target: workspacePill }
+        ShakeBody { id: shakeVoice; canFall: true; target: voiceButton }
+        ShakeBody { id: shakeClock; canFall: true; target: clockPill }
+        ShakeBody { id: shakeNotifications; heft: 1.15; canFall: true; target: notificationButton }
+        ShakeBody { id: shakeSystem; heft: 0.9; canFall: true; target: systemButton }
         Rectangle {
             id: workspacePill
+            transform: [
+                Translate { y: shakeWorkspace.offset },
+                Rotation { origin.x: workspacePill.width / 2; origin.y: workspacePill.height / 2; angle: shakeWorkspace.angle }
+            ]
             x: 16; anchors.verticalCenter: parent.verticalCenter
             height: 34; radius: 17
             width: workspaceRow.width + 16
@@ -165,6 +176,7 @@ Scope {
         ActionButton {
             id: voiceButton
             visible: Settings.enabled("voice")
+            shakeOffset: shakeVoice.offset; shakeAngle: shakeVoice.angle
             anchors.left: workspacePill.right
             anchors.leftMargin: 8
             anchors.verticalCenter: parent.verticalCenter
@@ -190,6 +202,10 @@ Scope {
         }
         Rectangle {
             id: clockPill
+            transform: [
+                Translate { y: shakeClock.offset },
+                Rotation { origin.x: clockPill.width / 2; origin.y: clockPill.height / 2; angle: shakeClock.angle }
+            ]
             anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter }
             width: timeText.implicitWidth + 32; height: 34; radius: 17
             color: Theme.surface
@@ -207,6 +223,7 @@ Scope {
             spacing: 8
             ActionButton {
                 id: notificationButton
+                shakeOffset: shakeNotifications.offset; shakeAngle: shakeNotifications.angle
                 hint: "Уведомления: " + Notifications.count + (Notifications.quiet ? " · Не беспокоить" : "")
                 height: 34
                 topPadding: 7; bottomPadding: 7
@@ -242,6 +259,7 @@ Scope {
             }
             ActionButton {
                 id: systemButton
+                shakeOffset: shakeSystem.offset; shakeAngle: shakeSystem.angle
                 hint: Services.wifiLabel + "\nBluetooth: " + Services.btLabel + "\n" + (Services.muted ? "Звук выключен" : "Громкость: " + Services.volume + "%") + (Keyboard.available ? "\nРаскладка: " + Keyboard.label : "")
                 height: 34
                 topPadding: 7; bottomPadding: 7
@@ -265,13 +283,106 @@ Scope {
         }
     }
 
+    // What Ani's knocks shake off the bars (KnockShake.pieces) falls here: a layer over the whole
+    // screen that takes no input and exists only while something is off its place. A piece falls
+    // under gravity, bounces on the bottom edge of the monitor and lies there; when she leaves it
+    // flies back to where it came from.
+    PanelWindow {
+        id: fallStage
+        visible: KnockShake.pieces.count > 0
+        screen: screenShell.output
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        color: "transparent"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "shoji-knock"
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        mask: Region {}
+        Item {
+            id: stage
+            anchors.fill: parent
+            Repeater {
+                model: KnockShake.pieces
+                delegate: Item {
+                    id: piece
+                    required property int pid
+                    required property string shot
+                    required property real px
+                    required property real py
+                    required property real pw
+                    required property real ph
+                    required property real turn
+                    x: px; y: py; width: pw; height: ph; rotation: turn
+                    property real vx: (Math.random() * 2 - 1) * 150
+                    // It lets go and drops. A push upwards sent pieces of the top bar off the top of the
+                    // screen first, so that they came down "from the sky".
+                    property real vy: Math.random() * 80
+                    property real spin: (Math.random() < 0.5 ? -1 : 1) * (90 + Math.random() * 260)
+                    property bool resting: false
+                    property bool homing: false
+                    Image { anchors.fill: parent; source: piece.shot; cache: false }
+                    FrameAnimation {
+                        running: !piece.resting && !piece.homing
+                        onTriggered: {
+                            const step = Math.min(frameTime, 0.05);
+                            piece.vy += 2800 * step;
+                            piece.x += piece.vx * step;
+                            piece.y += piece.vy * step;
+                            piece.rotation += piece.spin * step;
+                            if (piece.y < 0 && piece.vy < 0) { piece.y = 0; piece.vy = 0; }
+                            if (piece.x < 0) { piece.x = 0; piece.vx = -piece.vx * 0.5; }
+                            else if (piece.x > stage.width - piece.width) { piece.x = stage.width - piece.width; piece.vx = -piece.vx * 0.5; }
+                            const floor = stage.height - piece.height - 2;
+                            if (piece.y < floor) return;
+                            piece.y = floor;
+                            if (Math.abs(piece.vy) < 150) {
+                                // It lies down: flat, give or take a few degrees.
+                                piece.resting = true;
+                                lie.to = Math.round(piece.rotation / 180) * 180 + (Math.random() * 2 - 1) * 6;
+                                lie.restart();
+                            } else {
+                                piece.vy = -piece.vy * 0.36;
+                                piece.vx *= 0.7;
+                                piece.spin *= 0.45;
+                            }
+                        }
+                    }
+                    NumberAnimation { id: lie; target: piece; property: "rotation"; duration: 220; easing.type: Easing.OutCubic }
+                    SequentialAnimation {
+                        id: home
+                        PauseAnimation { id: homeWait }
+                        ParallelAnimation {
+                            NumberAnimation { target: piece; property: "x"; to: piece.px; duration: 560; easing.type: Easing.OutBack }
+                            NumberAnimation { target: piece; property: "y"; to: piece.py; duration: 560; easing.type: Easing.OutBack }
+                            NumberAnimation { id: homeTurn; target: piece; property: "rotation"; duration: 560; easing.type: Easing.OutCubic }
+                        }
+                        ScriptAction { script: KnockShake.land(piece.pid) }
+                    }
+                    Connections {
+                        target: KnockShake
+                        function onRestored(): void {
+                            if (piece.homing) return;
+                            piece.homing = true;
+                            lie.stop();
+                            homeTurn.to = Math.round(piece.rotation / 360) * 360;
+                            homeWait.duration = Math.random() * 220;
+                            home.restart();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     PanelWindow {
         id: dockWindow
-        visible: shown || dockPill.y < height
+        visible: !gameFullscreen && (shown || dockPill.y < height)
+        property bool gameFullscreen: false
+        onGameFullscreenChanged: { if (gameFullscreen && dockMenu.visible) dockMenu.close(); }
         property bool petSeated: false
         property bool occluded: false
         property bool nearby: false
-        readonly property bool shown: petSeated || !occluded || nearby || dockHover.hovered || dockMenu.visible
+        readonly property bool shown: !gameFullscreen && (petSeated || !occluded || nearby || dockHover.hovered || dockMenu.visible)
         screen: screenShell.output
         anchors.bottom: true
         implicitWidth: Math.min(screenShell.output.width - 32, Dock.entries.length * 48 + 68)
@@ -282,8 +393,11 @@ Scope {
         WlrLayershell.namespace: "shoji-dock"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         mask: Region { x: 0; y: 0; width: dockWindow.shown ? dockWindow.width : 0; height: dockWindow.height }
+        // The dock stands on the bottom edge: it is pressed down by a knock and springs back.
+        ShakeBody { id: shakeDock; down: true; turns: false; heft: 0.8 }
         Rectangle {
             id: dockPill
+            transform: Translate { y: shakeDock.offset }
             width: parent.width; height: 60
             y: dockWindow.shown ? 0 : dockWindow.height
             visible: y < dockWindow.height
@@ -312,8 +426,17 @@ Scope {
                         required property var modelData
                         width: 48; height: 48
                         readonly property bool active: modelData.windows.indexOf(Dock.activeWindow) >= 0
+                        ShakeBody {
+                            id: shakeApp; heft: 0.8; canFall: true; fallDistance: 60; target: appButton
+                            originX: (screenShell.output.width - dockWindow.width) / 2
+                            originY: screenShell.output.height - dockWindow.height
+                        }
                         Button {
                             id: appButton
+                            transform: [
+                                Translate { y: shakeApp.offset },
+                                Rotation { origin.x: appButton.width / 2; origin.y: appButton.height / 2; angle: shakeApp.angle }
+                            ]
                             anchors { top: parent.top; left: parent.left; right: parent.right; margins: 3 }
                             height: 40; hoverEnabled: true
                             Accessible.name: app.modelData.name
@@ -427,7 +550,7 @@ Scope {
             onFinished: { if (to === 0) popup.visible = false; }
         }
 
-        mask: Region { item: screenShell.panelOpen ? panelReveal : null }
+        mask: Region { item: screenShell.panelOpen ? panelFocus : null }
         Item {
             id: panelReveal
             width: popup.width

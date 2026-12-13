@@ -17,9 +17,13 @@ Button {
     opacity: enabled ? 1 : 0.45
     property real feedbackScale: Theme.reducedMotion ? 1 : down ? 0.98 : 1
     property real feedbackLift: Theme.reducedMotion ? 0 : down ? 1 : hovered ? -1 : 0
+    // Set by a ShakeBody while Ani knocks on the screen (KnockShake); zero otherwise.
+    property real shakeOffset: 0
+    property real shakeAngle: 0
     transform: [
         Scale { origin.x: control.width / 2; origin.y: control.height / 2; xScale: control.feedbackScale; yScale: xScale },
-        Translate { y: control.feedbackLift }
+        Translate { y: control.feedbackLift + control.shakeOffset },
+        Rotation { origin.x: control.width / 2; origin.y: control.height / 2; angle: control.shakeAngle }
     ]
     Behavior on feedbackScale { NumberAnimation { duration: Theme.duration(control.down ? 100 : 340); easing.type: Easing.OutCubic } }
     Behavior on feedbackLift { NumberAnimation { duration: Theme.duration(control.down ? 100 : 220); easing.type: Easing.OutCubic } }

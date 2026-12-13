@@ -6,7 +6,7 @@ Item {
     id: root
     required property var shell
     required property var output
-    implicitWidth: 852; implicitHeight: 690
+    implicitWidth: 852; implicitHeight: Math.max(690, homeDisks.y + homeDisks.height + 8)
     width: implicitWidth; height: implicitHeight
     SystemClock { id: clock; precision: SystemClock.Seconds }
     readonly property bool fresh: shell.statsAt > 0 && clock.date.getTime() - shell.statsAt < 10000
@@ -35,6 +35,6 @@ Item {
         HomeStat { x: 86; y: 12; width: 76; height: 104; label: "GPU"; value: root.stats.gpu ? root.stats.gpu.load : null; detail: root.stats.gpu ? root.stats.gpu.temperature + " °C" : "Нет данных"; accent: "#fab387" }
         HomeStat { x: 172; width: 76; height: 104; label: "RAM"; value: root.stats.ramTotal ? root.stats.ramUsed / root.stats.ramTotal * 100 : null; detail: root.stats.ramTotal ? (root.stats.ramUsed / 1073741824).toFixed(1) + " GiB" : "Память"; accent: "#89b4fa" }
     }
-    HomeDisks { x: 0; y: 562; width: 252; height: 120; disks: root.stats.disks || [] }
+    HomeDisks { id: homeDisks; x: 0; y: 562; width: 252; height: implicitHeight; disks: root.stats.disks || [] }
     HomeAccounts { x: 270; y: 454; width: 582; height: 228 }
 }

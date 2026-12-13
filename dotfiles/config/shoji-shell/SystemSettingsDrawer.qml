@@ -46,11 +46,12 @@ PanelWindow {
         Keys.onEscapePressed: SystemSettings.close()
         MouseArea { anchors.fill: parent; enabled: drawer.requested; onClicked: SystemSettings.close() }
         Item {
-            width: Math.max(1, Math.min(960, inputArea.width - 32))
+            readonly property int edgeBleed: 4
+            width: Math.max(1, Math.min(960, inputArea.width - 32)) + edgeBleed
             height: Math.max(1, Math.min(900, inputArea.height - 128))
-            y: (inputArea.height - height) / 2
-            x: SystemSettings.edge === "left" ? -width * (1 - drawer.reveal)
-                : inputArea.width - width * drawer.reveal
+            y: Math.round((inputArea.height - height) / 2)
+            x: Math.round(SystemSettings.edge === "left" ? -edgeBleed - width * (1 - drawer.reveal)
+                : inputArea.width + edgeBleed - width * drawer.reveal)
             MouseArea { anchors.fill: parent; enabled: drawer.requested }
             Loader {
                 id: contentLoader

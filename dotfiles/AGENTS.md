@@ -1,15 +1,15 @@
 # Working on these dotfiles
 
 Read `README.md`, then the relevant page in `docs/`. `sources.json` pins the public
-source dependencies. The expected compositor is howdeploy/ShojiWM's pinned
-`main` revision, not an arbitrary upstream build. The dated desktop branch is
-an archival snapshot.
+source dependencies. Build bea4dev/ShojiWM at the pinned main commit
+with the bundled pointer-focus fix. The old desktop branch and lock patch are
+historical. Read docs/fork.md before changing the SDK or patch.
 
 - Keep publication source and installed configuration separate. Ask which is the
   target if the user's request is unclear; do not silently modify both.
 - Never copy a home directory, full `.config`, CLI auth files, browser profiles,
-  caches, logs, session databases or integration settings into this tree.
-- Preserve opt-in gates in `Settings.qml`, all collector entrypoints and Hermes.
+  caches, logs, session databases or integration settings into this tree. Keep work-modes.json local.
+- Preserve opt-in gates in `Settings.qml`, all collector entrypoints, agent context and Hermes.
   Do not enable an account integration simply because a local CLI is authenticated.
 - Do not put API keys/passwords in app launch arguments, examples, fixtures or
   Git history. Use the installing user's CLI credential stores after authorization.

@@ -2,6 +2,7 @@ integrations.env
 wallpapers.json
 system-settings.json
 notification-policy.json
+work-modes.json
 *.local.*
 *.qsb
 *.pyc

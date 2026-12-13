@@ -32,7 +32,23 @@ does not install Codex/Grok/Kimi, Vast or Hermes. See the
 | `SHOJI_ENABLE_SESSIONS=1` | Your local Codex/Kimi/Grok session stores; reads titles and working-directory metadata. Clicking a session copies its resume command using `wl-copy`; it does not run it. Widget archiving writes its own local SQLite index. |
 | `SHOJI_ENABLE_HERMES=1` | A compatible Hermes checkout/venv with `tui_gateway.entry`; starts only when you submit a message. It is a real agent with your configured tools, permissions and model costs. |
 | `SHOJI_ENABLE_WEATHER=1` | `SHOJI_WEATHER_CITIES` with exactly two `[id,name,latitude,longitude]` entries. Sends those coordinates to Open-Meteo; no API key is required. |
-| `SHOJI_ENABLE_VOICE=1` | Your local voice-router IPC; reads service health/recent chat titles and changes dictation mode or the selected chat only after your click. Does not start a voice engine or send an agent prompt. See [voice setup and protocol](voice.md). |
+| `SHOJI_ENABLE_VOICE=1` | Your local voice-router IPC; reads service health/recent chat titles and changes dictation mode or the selected chat on request. Does not start a voice engine or send an agent prompt. See [voice setup and protocol](voice.md). |
+
+### Smart home and context menu
+
+The **Умный дом** layout places the existing voice widget and a separate LilyGO
+panel on the leftmost output. Each can be enabled independently. For LilyGO,
+set `SHOJI_LILYGO_FEED` to the absolute path of your trusted Node.js OLED
+adapter. The widget reads JSON from its standard output and calls it with
+`select MODE PAGE` when you change the display. See `LilygoWidget.qml` for the
+fields. The adapter, firmware and device state are external.
+
+Voice alone never enables the [agent menu](voice.md#point-at-an-interface-element).
+That separate opt-in allows a question with accessibility text to reach the
+selected chat. [Work modes](configuration.md#work-modes) manage systemd units
+independently of these widgets.
+
+### Account adapters
 
 Hermes uses `${HOME}/.hermes/hermes-agent` by default; override `SHOJI_HERMES_ROOT`.
 Its adapter expects JSON-RPC methods such as `session.create`, `prompt.submit`,

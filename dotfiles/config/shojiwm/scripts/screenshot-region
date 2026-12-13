@@ -43,4 +43,10 @@ except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
     sys.exit(1)
 PY
 )
-flameshot screen --number "$monitor_index" --edit 9>&-
+capture=$(mktemp "${XDG_RUNTIME_DIR:?}/shoji-screenshot.XXXXXX.png")
+trap 'unlink -- "$capture"' EXIT
+# Use wl-copy to avoid Flameshot's focus-dependent Wayland clipboard handoff.
+flameshot screen --number "$monitor_index" --edit --raw >"$capture" 9>&-
+if [[ -s "$capture" ]]; then
+    wl-copy --type image/png <"$capture" 9>&-
+fi

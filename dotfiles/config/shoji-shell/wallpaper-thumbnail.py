@@ -71,15 +71,17 @@ def main():
             result = {"url": url, "error": str(error)}
         print(json.dumps(result, ensure_ascii=False), flush=True)
         return
-    url = sys.argv[1]
+    urls = sys.argv[1:]
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     if not cache.is_absolute():
         cache = Path.home() / ".cache"
-    try:
-        result = {"url": url, "thumbnail": thumbnail(url, cache / "shoji-shell" / "thumbnails")}
-    except (OSError, ValueError, ImportError, subprocess.SubprocessError) as error:
-        result = {"url": url, "thumbnail": "", "error": str(error)}
-    print(json.dumps(result, ensure_ascii=False), flush=True)
+    cache_dir = cache / "shoji-shell" / "thumbnails"
+    for url in urls:
+        try:
+            result = {"url": url, "thumbnail": thumbnail(url, cache_dir)}
+        except (OSError, ValueError, ImportError, subprocess.SubprocessError) as error:
+            result = {"url": url, "thumbnail": "", "error": str(error)}
+        print(json.dumps(result, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

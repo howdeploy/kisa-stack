@@ -1,7 +1,7 @@
 # Notification policy and Quickshell
 
 The desktop publishes the notification server changes as source and a pinned
-build recipe. Stock Quickshell 0.3.1 does not expose the required
+build recipe. Stock Quickshell 0.3.2 does not expose the required
 `NotificationServer.inhibited` and `allowedApplications` properties.
 
 ## Build and install the dependency

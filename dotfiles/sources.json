@@ -1,18 +1,17 @@
 {
-  "snapshot_date": "2026-11-09",
+  "snapshot_date": "2026-12-13",
   "quickshell": {
     "repository": "https://github.com/quickshell-mirror/quickshell",
-    "revision": "1a4716cde794a59928d9d9fc15f2afc7a95de360",
-    "version": "0.3.1",
+    "revision": "4f508be500dea6e5732cc3d50382a0048b17e7b1",
+    "version": "0.3.2",
     "patch": "patches/quickshell/notification-policy.patch"
   },
   "shojiwm": {
-    "repository": "https://github.com/howdeploy/ShojiWM",
+    "repository": "https://github.com/bea4dev/ShojiWM",
     "branch": "main",
-    "revision": "5aa1e2b0fcf706ba81036cb4ffa9db92a334efed",
-    "upstream": "https://github.com/bea4dev/ShojiWM",
-    "upstream_revision": "dcea1dd",
-    "pull_requests": [105, 106, 107, 108, 109, 122]
+    "revision": "75d86ae28ea810134ce33dd1e4efaacfd095ca72",
+    "patch": "patches/shojiwm/pointer-focus.patch",
+    "patch_source": "606bee42ebd8ced622082bda2b030d41540bcfe5"
   },
   "walker": {
     "repository": "https://github.com/abenz1267/walker",
@@ -44,10 +43,10 @@
   },
   "reference_runtime": {
     "distribution": "Manjaro / Arch Linux family",
-    "quickshell": "0.3.1",
-    "qt": "6.11.2",
+    "quickshell": "0.3.2",
+    "qt": "6.12.0",
     "elephant": "2.22.1",
-    "xwayland_satellite": "0.8.2",
-    "rust_for_shojiwm": "1.94.0"
+    "xwayland_satellite": "0.8.2 (embedded d995e79)",
+    "rust_for_shojiwm": "1.100.1"
   }
 }

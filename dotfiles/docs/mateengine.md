@@ -29,7 +29,7 @@ Steam X3.4 player/export are required. Models, DLC, Workshop data, app settings
 and Steam authentication are not supplied. A generic Wine/Windows player does
 not implement this Linux bridge.
 
-Build/install the pinned ShojiWM fork and desktop files separately. When ready,
+Build/install the pinned upstream ShojiWM build and desktop files separately. When ready,
 launch your own Linux MateEngine build using its wrapper, enable its Big Screen
 screensaver, and perform a deliberate lock/unlock check. The config selects only
 the current MateEngine root and wallpaper roots as lock backgrounds. PAM owns

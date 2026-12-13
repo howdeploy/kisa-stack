@@ -95,7 +95,7 @@ ColumnLayout {
             }
         }
         Repeater {
-            model: Networking.wifiEnabled && Services.wifi ? Services.wifi.networks.values.slice().sort((a, b) => Number(b.connected) - Number(a.connected) || b.signalStrength - a.signalStrength) : []
+            model: wifiDevices.expanded && Networking.wifiEnabled && Services.wifi ? Services.wifi.networks.values.slice().sort((a, b) => Number(b.connected) - Number(a.connected) || b.signalStrength - a.signalStrength) : []
             DeviceRow {
                 required property var modelData
                 Layout.fillWidth: true
@@ -148,7 +148,7 @@ ColumnLayout {
             }
         }
         Repeater {
-            model: Bluetooth.devices.values.filter(d => d.paired || d.connected)
+            model: bluetoothDevices.expanded ? Bluetooth.devices.values.filter(d => d.paired || d.connected) : []
             DeviceRow {
                 required property var modelData
                 Layout.fillWidth: true
@@ -266,7 +266,6 @@ ColumnLayout {
         }
     }
 
-    UiText { text: "Медиа"; visible: panel.sectionMode !== "connections"; color: Theme.muted; font.pixelSize: 11; font.weight: Font.Medium; Layout.topMargin: 4 }
     Rectangle {
         visible: panel.sectionMode !== "connections"
         Layout.fillWidth: true
@@ -320,12 +319,6 @@ ColumnLayout {
 
     RowLayout {
         visible: panel.sectionMode === "all"
-        Layout.fillWidth: true
-        UiText { text: "Ресурсы"; color: Theme.muted; font.pixelSize: 11; font.weight: Font.Medium; Layout.fillWidth: true }
-        UiText { text: panel.stats.uptime === undefined ? "" : "В работе " + Math.floor(panel.stats.uptime / 3600) + " ч"; color: Theme.muted; font.pixelSize: 11 }
-    }
-    RowLayout {
-        visible: panel.sectionMode === "all"
         Layout.fillWidth: true; spacing: 8
         StatCard { Layout.fillWidth: true; Layout.preferredWidth: 1; label: "CPU"; detail: "Процессор"; reading: panel.stats.cpu === undefined ? "…" : panel.stats.cpu + "%"; fraction: (panel.stats.cpu || 0) / 100 }
         StatCard {
@@ -350,7 +343,6 @@ ColumnLayout {
             id: diskContent
             anchors { top: parent.top; left: parent.left; right: parent.right; margins: 14 }
             spacing: 14
-            UiText { text: "Накопители"; font.pixelSize: 11; font.weight: Font.Medium; color: Theme.muted }
             Repeater {
                 // A fixed delegate count preserves the bars across snapshots.
                 model: (panel.stats.disks || []).length

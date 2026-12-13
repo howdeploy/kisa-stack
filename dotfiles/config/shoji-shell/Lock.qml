@@ -5,12 +5,16 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Pam
+import Quickshell.Services.SystemTray
 
 // Adapted from bea4dev/shoji-bar-3/Lock.qml. This controller owns the password.
 Singleton {
     id: root
     property bool locked: false
     readonly property bool secure: session.secure
+    readonly property string sunshineIcon: Quickshell.iconPath("dev.lizardbyte.app.Sunshine-playing", true)
+    readonly property bool sunshineStreaming: !!sunshineIcon && SystemTray.items.values.some(item =>
+        item.icon.split("?")[0] === sunshineIcon)
     readonly property bool checking: pam.active || release.running || LockScene.preparing
     readonly property int typed: Array.from(secret).length
     readonly property string user: Quickshell.env("USER") || ""
@@ -84,14 +88,14 @@ Singleton {
 
     SystemClock { id: clock; precision: SystemClock.Minutes; enabled: root.locked }
     IdleMonitor {
-        enabled: root.dpmsAvailable && !root.locked
+        enabled: root.dpmsAvailable && !root.locked && !root.sunshineStreaming
         timeout: SystemSettings.lockMinutes * 60
         respectInhibitors: false
         onIsIdleChanged: { if (isIdle) root.engage(); }
     }
     IdleMonitor {
         id: screenIdle
-        enabled: root.secure && !release.running
+        enabled: root.secure && !release.running && !root.sunshineStreaming
         timeout: SystemSettings.dimMinutes * 60
         respectInhibitors: false
         onIsIdleChanged: {

@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart TD
-  Login[Wayland login session] --> WM[ShojiWM fork / native Rust compositor]
+  Login[Wayland login session] --> WM[Upstream ShojiWM / native Rust compositor]
   WM --> TS[TSX config and window manager]
   TS --> FX[Window / layout / monitor GPU effects]
   TS --> Shell[Quickshell QML shell]
@@ -29,9 +29,21 @@ workspace strip uses `Quickshell.WindowManager`; its dock also asks custom IPC
 about occlusion/fullscreen and pointer proximity. Replacing that socket with a
 foreign compositor API is not a configuration-only change.
 
-The keyboard indicator reads the fork's per-session layout-status JSON file in
-`XDG_RUNTIME_DIR`. The native workspace transition API is another fork dependency.
-See [fork provenance](fork.md) before substituting upstream binaries.
+The SDK emits `onKeyboardLayoutChange`. The TSX entry caches the layout,
+answers `keyboard.get` and broadcasts `keyboard.changed` to `Keyboard.qml`.
+Its runtime JSON reader is a legacy fallback. Workspace changes use the
+[overlay pipeline](shaders.md) in the user config. See [source pins](fork.md).
+
+- `tile-layout.ts` stores a split as an axis, ratio and two child layouts.
+  `window-manager.ts` handles drop targets, client limits and reload state.
+- `animates.ts` handles optional Animates desktop windows, shape-based input
+  and placement. Game mode hides the dock on the corresponding output.
+  `KnockShake.qml` watches the local Animates desktop-shake event file.
+  `ShakeBody.qml` and the input-transparent stage in `ScreenShell.qml`
+  animate displaced panel controls. No character software is installed.
+- `agent-context.ts` translates the pointer into client coordinates. The
+  [opt-in menu](voice.md#point-at-an-interface-element) owns accessibility
+  capture and the separate command that sends a question.
 
 ## Shell layer
 
@@ -44,13 +56,14 @@ and its children invoke explicit local controls.
 `SystemSettings.qml` owns settings state and IPC; `SystemSettingsDrawer.qml` loads
 `SystemSettingsContent.qml` for the selected output. The compositor's
 `src/system-settings.ts` validates changes and rolls back unconfirmed display
-trials. `Lock.qml` owns the Wayland session lock and PAM password lifetime;
+trials. `WorkModesSettings.qml` delegates user service changes to `work-modes.py`.
+`Lock.qml` owns the Wayland session lock and PAM password lifetime;
 `LockFace.qml` renders each output and `LockPreview.qml` uses a mock controller.
 `MotionIcon.qml` adapts the licensed SL UI geometry and motion to native Qt Shapes.
 See [source attribution](../config/shoji-shell/SL-UI-SOURCES.md).
 
 `LockScene.qml` coordinates native background availability and the post-PAM
-snapshot handoff with `shojiwm/src/lock-scene.ts`. The compositor patch filters
+snapshot handoff with `shojiwm/src/lock-scene.ts`. The upstream compositor filters
 locked rendering to the lock surface, Wallpaper Engine roots and the selected
 MateEngine root. Ordinary desktop windows and their input remain excluded.
 The unlock transition reuses `live-wallpaper-wave.frag` through an expiring

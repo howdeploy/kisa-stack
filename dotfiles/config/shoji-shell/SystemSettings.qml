@@ -51,7 +51,7 @@ Singleton {
         refresh();
     }
     function open(section, outputName) {
-        if (["displays", "keyboard", "pointer", "audio", "connections", "lock", "appearance", "notifications"].includes(section)) page = section;
+        if (["displays", "keyboard", "pointer", "audio", "connections", "lock", "appearance", "notifications", "modes"].includes(section)) page = section;
         if (outputName) { pendingTarget = 0; showOn(outputName); }
         else pendingTarget = send("settings.target", {});
     }

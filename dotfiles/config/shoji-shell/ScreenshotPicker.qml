@@ -11,17 +11,19 @@ PanelWindow {
     id: picker
     property bool opened: false
     property bool preparing: false
+    readonly property string scripts: Settings.configHome + "/shojiwm/scripts"
+    property bool includeCursor: false
     property var previousToplevels: []
     property string targetOutput: ""
     property string windowGeometry: ""
     property var pendingCommand: []
     property string captureError: ""
     property string captureMode: ""
-    readonly property string scripts: Settings.configHome + "/shojiwm/scripts"
+    readonly property bool showCapturedCursor: includeCursor && captureMode !== "ocr"
     readonly property var targetScreen: Quickshell.screens.find(s => s.name === targetOutput) || null
     screen: targetScreen
     anchors { top: true; bottom: true; left: true; right: true }
-    visible: frozenFrame.hasContent && !!targetScreen && !Lock.locked
+    visible: frozenFrame.hasContent && cursorFrame.hasContent && !!targetScreen && !Lock.locked
     color: "transparent"
     surfaceFormat.opaque: false
     exclusionMode: ExclusionMode.Ignore
@@ -43,10 +45,11 @@ PanelWindow {
     function releaseFrame() {
         handoffTimeout.stop();
         frozenFrame.captureSource = null;
+        cursorFrame.captureSource = null;
         previousToplevels = [];
     }
     function frameReady() {
-        if (!preparing || !frozenFrame.hasContent || Lock.locked) return;
+        if (!preparing || !frozenFrame.hasContent || !cursorFrame.hasContent || Lock.locked) return;
         prepareTimeout.stop();
         preparing = false;
         opened = true;
@@ -80,9 +83,11 @@ PanelWindow {
             picker.windowGeometry = geometry;
             if (!picker.targetScreen) return;
             picker.preparing = true;
+            picker.captureMode = "";
             prepareTimeout.restart();
             // Capture before mapping the picker or taking focus from an app menu.
             frozenFrame.captureSource = picker.targetScreen;
+            cursorFrame.captureSource = picker.targetScreen;
         }
     }
     Connections {
@@ -94,6 +99,15 @@ PanelWindow {
         anchors.fill: parent
         live: false
         paintCursor: false
+        onHasContentChanged: picker.frameReady()
+    }
+    // Keep both snapshots so toggling the cursor never recaptures the open picker.
+    ScreencopyView {
+        id: cursorFrame
+        anchors.fill: parent
+        live: false
+        paintCursor: true
+        visible: picker.showCapturedCursor
         onHasContentChanged: picker.frameReady()
     }
     Timer {
@@ -156,14 +170,15 @@ PanelWindow {
         WidgetSurface {
             anchors.centerIn: parent
             width: Math.min(516, parent.width - 32)
-            height: 146
+            height: 198
             readonly property color surfaceFill: Qt.darker(Theme.surface, 1.12)
             color: Qt.rgba(surfaceFill.r, surfaceFill.g, surfaceFill.b, 0.27)
             grainAlpha: 0.012
             border.color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b, 0.04)
             RowLayout {
-                anchors.fill: parent
+                anchors { top: parent.top; left: parent.left; right: parent.right }
                 anchors.margins: 13
+                height: 120
                 spacing: 27
                 ActionButton {
                     id: flameshotButton
@@ -174,6 +189,7 @@ PanelWindow {
                     display: AbstractButton.IconOnly
                     hint: "Flameshot"
                     KeyNavigation.right: windowButton
+                    KeyNavigation.down: cursorCheck
                     Keys.onReturnPressed: picker.capture("region")
                     Keys.onEnterPressed: picker.capture("region")
                     onClicked: picker.capture("region")
@@ -206,6 +222,7 @@ PanelWindow {
                     hint: "Снимок активного окна"
                     KeyNavigation.left: flameshotButton
                     KeyNavigation.right: ocrButton
+                    KeyNavigation.down: cursorCheck
                     Keys.onReturnPressed: picker.capture("window")
                     Keys.onEnterPressed: picker.capture("window")
                     onClicked: picker.capture("window")
@@ -234,6 +251,7 @@ PanelWindow {
                     display: AbstractButton.IconOnly
                     hint: "Копировать текст из области (русский и английский)"
                     KeyNavigation.left: windowButton
+                    KeyNavigation.down: cursorCheck
                     Keys.onReturnPressed: picker.capture("ocr")
                     Keys.onEnterPressed: picker.capture("ocr")
                     onClicked: picker.capture("ocr")
@@ -252,6 +270,37 @@ PanelWindow {
                     icon.source: Qt.resolvedUrl("icons/screenshot-ocr.svg")
                     icon.cache: false
                     icon.width: 72; icon.height: 72
+                }
+            }
+            ActionButton {
+                id: cursorCheck
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 13 }
+                height: 36
+                text: "Захватывать курсор мыши"
+                translucent: true
+                checkable: true
+                checked: picker.includeCursor
+                onToggled: picker.includeCursor = checked
+                Accessible.role: Accessible.CheckBox
+                KeyNavigation.up: flameshotButton
+                contentItem: RowLayout {
+                    spacing: 10
+                    Rectangle {
+                        Layout.preferredWidth: 18
+                        Layout.preferredHeight: 18
+                        radius: 4
+                        color: cursorCheck.checked ? Theme.accent : "transparent"
+                        border.width: 1
+                        border.color: cursorCheck.checked ? Theme.accent : Theme.muted
+                        PanelIcon {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            name: "check"
+                            tint: Theme.surface
+                            visible: cursorCheck.checked
+                        }
+                    }
+                    UiText { text: cursorCheck.text; Layout.fillWidth: true }
                 }
             }
         }

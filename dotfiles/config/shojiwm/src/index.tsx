@@ -28,16 +28,22 @@ import {
 import type { CompositionRenderable, ManagedWindowRect } from "shoji_wm/types";
 import { createIpcServer } from "shoji_wm/ipc";
 import { registerSystemSettings } from "./system-settings";
-import { registerLockSceneIpc } from "./lock-scene";
 import { registerNotificationPolicy } from "./notification-policy";
+import { registerAgentContext } from "./agent-context";
+import { registerAnimatesInput, WINDOW_STATE_ANIMATES_CARD } from "./animates";
+import { registerLockSceneIpc } from "./lock-scene";
 import {
   HybridWindowManager,
+  isGameWindow,
   isMateEngineWindow,
+  isAnimatesDesktopWindow,
+  isAnimatesOverlayWindow,
   isPictureInPictureWindow,
   isSteamNotificationWindow,
   PERSISTENT_WORKSPACE_COUNT,
   TITLEBAR_HEIGHT,
   WINDOW_BORDER_PX,
+  WINDOW_STATE_ANIMATES_GAME,
   WINDOW_STATE_FULLSCREEN,
   WINDOW_STATE_FULLSCREEN_WITH_CHROME,
   WINDOW_STATE_MINIMIZED,
@@ -61,7 +67,7 @@ import { monitorPortalEffect, stopMonitorPortals } from "./effect/monitor-portal
 import { layoutMeltEffect, stopLayoutMelts } from "./effect/layout-melt";
 import { stopWorkspaceWaves } from "./effect/workspace-wave";
 import { wallpaperWaveEffect, setWallpaperWave, stopWallpaperWave } from "./effect/live-wallpaper-wave";
-import { SNOW_ENABLED, snowEffect, startSnow, stopSnow } from "./effect/snow";
+import { SNOW_ENABLED, configureSnowScene, snowPointerMove, startSnow, stopSnow } from "./effect/snow";
 import { registerScreenShaderIpc, screenShaderPickerMapped, screenShaderPickerClosed, stopRetroScreen } from "./effect/retro-screen";
 import { aquariumMistEffect } from "./effect/aquarium";
 import { petKeepsDockVisible, registerMateEngineIpc, mateEngineLockScene } from "./mateengine";
@@ -70,7 +76,7 @@ const home = COMPOSITOR.env.get("HOME")!;
 const configHome = COMPOSITOR.env.get("XDG_CONFIG_HOME") || `${home}/.config`;
 const scripts = `${configHome}/shojiwm/scripts`;
 
-COMPOSITOR.effect.window = (window) => isMateEngineWindow(window) ? null
+COMPOSITOR.effect.window = (window) => (isMateEngineWindow(window) || isAnimatesDesktopWindow(window) || isAnimatesOverlayWindow(window)) ? null
   : windowWaveEffect(window)
     ?? dragJellyEffect(window)
     ?? windowJellyEffect(window);
@@ -87,8 +93,10 @@ COMPOSITOR.env.publish();
 
 COMPOSITOR.cursor.configure({
   theme: COMPOSITOR.env.get("XCURSOR_THEME") || "Adwaita",
-  size: 24,
+  size: Number(COMPOSITOR.env.get("XCURSOR_SIZE")) || 24,
 });
+COMPOSITOR.cursor.bindAppLockIgnoreModifier("Super");
+COMPOSITOR.cursor.reload();
 
 COMPOSITOR.window.decoration.configure((window, context) => {
   return {
@@ -110,6 +118,13 @@ const REORDERING_TILED_WINDOW_Z_INDEX = -2_000_000_000;
 
 // Shared by rendering and the pet's window/occlusion snapshot.
 function compositorWindowZIndex(window: WaylandWindow): number {
+  if (isAnimatesOverlayWindow(window)) return MATEENGINE_Z_INDEX + 1;
+  // The apartment is a normal fullscreen client. Portal dialogs retain their
+  // above-fullscreen layer and can receive the pointer while choosing a source.
+  if (window.state[WINDOW_STATE_ANIMATES_GAME]() && window.state[WINDOW_STATE_FULLSCREEN]()) return FULLSCREEN_Z_INDEX;
+  // Ani's cards with a background (background/holographic modes) stack like ordinary windows.
+  if (isAnimatesDesktopWindow(window) && !window.state[WINDOW_STATE_ANIMATES_CARD]() &&
+      !window.state[WINDOW_STATE_ANIMATES_GAME]()) return MATEENGINE_Z_INDEX;
   if (isMateEngineWindow(window)) return MATEENGINE_Z_INDEX;
   const stack = HYBRID_WINDOW_MANAGER.getWindowZIndex(window)();
   if (HYBRID_WINDOW_MANAGER.isWindowAboveFullscreen(window)) {
@@ -160,6 +175,10 @@ COMPOSITOR.onEnable((event) => {
 //   dock.proximity           { monitor: string, inside: bool }    (broadcast)
 // ---------------------------------------------------------------------------
 const WORKSPACE_IPC = createIpcServer();
+registerAnimatesInput(WORKSPACE_IPC, HYBRID_WINDOW_MANAGER);
+if (COMPOSITOR.env.get("SHOJI_ENABLE_AGENT_CONTEXT") === "1") {
+  registerAgentContext(HYBRID_WINDOW_MANAGER, naturalRootRect, configHome);
+}
 const notificationsAllowed = registerNotificationPolicy(WORKSPACE_IPC);
 const OUTPUT_POWER = COMPOSITOR.output as typeof COMPOSITOR.output & {
   setPower?: (power: "on" | "off", options?: { wakeOnInput?: boolean }) => void;
@@ -194,6 +213,34 @@ registerScreenShaderIpc(WORKSPACE_IPC, (name) => {
       return [read(rect.x) - output.position.x,
         read(rect.y) + window.state[WINDOW_STATE_WORKSPACE_OFFSET_Y]() - output.position.y,
         read(rect.width), read(rect.height)];
+    }),
+  };
+});
+configureSnowScene((name) => {
+  const output = outputSnapshot()[name];
+  if (!output?.resolution || output.scale <= 0) return null;
+  const visible = HYBRID_WINDOW_MANAGER.listWindows()
+    .filter(window => {
+      if (window.state[WINDOW_STATE_MINIMIZED]()) return false;
+      if (!window.state[WINDOW_STATE_WORKSPACE_VISIBLE]() && !window.state[WINDOW_STATE_TILE_DRAGGING]()) return false;
+      if (isMateEngineWindow(window) || isAnimatesDesktopWindow(window) || isAnimatesOverlayWindow(window)
+        || isSteamNotificationWindow(window)) return false;
+      const outputs = window.state[WINDOW_STATE_VISIBLE_OUTPUTS]();
+      return !outputs || outputs.includes(name);
+    })
+    .sort((a, b) => compositorWindowZIndex(b) - compositorWindowZIndex(a));
+  return {
+    extent: [output.resolution.width / output.scale, output.resolution.height / output.scale],
+    fullscreen: HYBRID_WINDOW_MANAGER.hasChromeFullscreen(name),
+    windows: visible.slice(0, 8).map(window => {
+      const rect = window.state[WINDOW_STATE_RECT]();
+      return {
+        id: window.id,
+        x: read(rect.x) - output.position.x,
+        y: read(rect.y) + window.state[WINDOW_STATE_WORKSPACE_OFFSET_Y]() - output.position.y,
+        width: read(rect.width),
+        height: read(rect.height),
+      };
     }),
   };
 });
@@ -331,11 +378,13 @@ WORKSPACE_IPC.handle("dock.get", (params) => {
       typeof request.height !== "number" || !Number.isFinite(request.height) || request.height <= 0) {
     throw new Error("dock.get requires a monitor and positive finite dimensions");
   }
+  const game = HYBRID_WINDOW_MANAGER.hasAnimatesGame(request.monitor);
   return {
-    occluded: HYBRID_WINDOW_MANAGER.dockOccluded(request.monitor, request.width, request.height),
-    nearby: dockProximityByMonitor.get(request.monitor) === true,
+    gameFullscreen: game,
+    occluded: game || HYBRID_WINDOW_MANAGER.dockOccluded(request.monitor, request.width, request.height),
+    nearby: !game && dockProximityByMonitor.get(request.monitor) === true,
     chromeFullscreen: HYBRID_WINDOW_MANAGER.hasChromeFullscreen(request.monitor),
-    petSeated: petKeepsDockVisible(request.monitor, HYBRID_WINDOW_MANAGER),
+    petSeated: !game && petKeepsDockVisible(request.monitor, HYBRID_WINDOW_MANAGER),
     snowEnabled: SNOW_ENABLED,
   };
 });
@@ -383,6 +432,7 @@ function nextDockProximity(
 }
 
 function updateDockProximity(monitor: string, inside: boolean) {
+  if (inside && HYBRID_WINDOW_MANAGER.hasAnimatesGame(monitor)) inside = false;
   if (dockProximityByMonitor.get(monitor) === inside) {
     return;
   }
@@ -453,9 +503,11 @@ function toggleRegionScreenshot() {
   });
 }
 COMPOSITOR.key.bind("screenshot-region", "Super+Shift+S", toggleRegionScreenshot);
-
 COMPOSITOR.key.bind("screenshot-region-mouse", "Super+MouseForward", () => {
-  COMPOSITOR.process.spawn({ command: [`${scripts}/screenshot-region`] });
+  COMPOSITOR.process.spawn({
+    command: [`${scripts}/screenshot-region`,
+      HYBRID_WINDOW_MANAGER.getCurrentMonitorName()],
+  });
 });
 
 COMPOSITOR.key.bind("screenshot-all", "Super+Shift+A", () => {
@@ -467,6 +519,13 @@ COMPOSITOR.key.bind("screenshot-all", "Super+Shift+A", () => {
 COMPOSITOR.key.bind("terminal", "Super+Return", () => {
   COMPOSITOR.process.spawn({ command: ["ghostty", "--gtk-single-instance=false"], cwd: home });
 });
+
+if (COMPOSITOR.env.get("SHOJI_ENABLE_VOICE") === "1") {
+  COMPOSITOR.key.bind("dictation-destination", "Alt+V", () => {
+    COMPOSITOR.process.spawn({ command: ["quickshell", "ipc", "--path", `${configHome}/shoji-shell`,
+      "call", "voice", "toggle"] });
+  });
+}
 
 COMPOSITOR.key.bind("dolphin", "Super+E", () => {
   COMPOSITOR.process.spawn({ command: "dolphin" });
@@ -639,10 +698,8 @@ COMPOSITOR.effect.layer = (layer) => {
   const namespace = layer.namespace();
   if (namespace === "shoji-aquarium-mist")
     return { behind: aquariumMistEffect(layer) };
-  if (namespace === "shoji-snow-near")
-    return { inFront: snowEffect(layer) };
   if (namespace === "shoji-wallpaper-wave")
-    return { behind: wallpaperWaveEffect(layer), inFront: snowEffect(layer) };
+    return { behind: wallpaperWaveEffect(layer) };
   // Both the LiquidIsland experiment and shoji-bar-3 draw only a translucent
   // silhouette and let the compositor recover the shape from its alpha.
   if (namespace === "liquid-island-qs" || namespace === "shoji-bar-3") {
@@ -665,6 +722,7 @@ COMPOSITOR.effect.layer = (layer) => {
   }
   if (namespace === "shoji-shell" || namespace === "shoji-dock" || namespace === "shoji-shader-picker"
       || namespace === "shoji-screenshot-picker"
+      || namespace === "shoji-agent-context"
       || namespace === "no_blur" || namespace === "shoji-water"
       || namespace === "linux-wallpaperengine") {
     return {};
@@ -787,6 +845,7 @@ COMPOSITOR.event.onPointerMoveAsync((event) => {
   // narrow/wide threshold is hysteretic per current state.
   const pointerX = event.position.x;
   const pointerY = event.position.y;
+  if (event.outputName) snowPointerMove(event.outputName, pointerX, pointerY);
   for (const monitor of COMPOSITOR.output.list) {
     const inside = nextDockProximity(
       monitor,
@@ -803,7 +862,34 @@ COMPOSITOR.event.onGestureSwipe((event) => {
   scheduleWorkspaceBroadcast();
 });
 
+function outputGeometrySignature(outputs: ReadonlyArray<{
+  name: string;
+  enabled: boolean;
+  position: { x: number; y: number };
+  resolution?: { width: number; height: number } | null;
+  scale: number;
+  transform: string;
+}>): string {
+  return outputs
+    .filter((output) => output.enabled)
+    .map((output) => [
+      output.name,
+      output.position.x,
+      output.position.y,
+      output.resolution?.width ?? 0,
+      output.resolution?.height ?? 0,
+      output.scale,
+      output.transform,
+    ].join(","))
+    .sort()
+    .join("|");
+}
+let lastOutputGeometry = outputGeometrySignature(Object.values(outputSnapshot()));
+
 COMPOSITOR.event.onOutputChange((event) => {
+  const nextGeometry = outputGeometrySignature(event.outputs);
+  if (nextGeometry === lastOutputGeometry) return;
+  lastOutputGeometry = nextGeometry;
   stopRetroScreen();
   HYBRID_WINDOW_MANAGER.onOutputChange(event);
   scheduleWorkspaceBroadcast();
@@ -828,7 +914,7 @@ COMPOSITOR.event.onWindowResize((event) => {
 });
 
 COMPOSITOR.pointer.bindWindowMoveModifier("Super");
-COMPOSITOR.pointer.bindWindowResizeModifier("Super");
+COMPOSITOR.pointer.bindWindowResizeModifier("Super+Shift");
 
 COMPOSITOR.event.onWindowMove((event) => {
   HYBRID_WINDOW_MANAGER.onWindowMove(event);
@@ -863,7 +949,7 @@ function usesClientDecoration(window: WaylandWindow): boolean {
 function naturalRootRect(window: WaylandWindow): ManagedWindowRect {
   const client = window.position;
   if (isPictureInPictureWindow(window) || isSteamNotificationWindow(window)
-    || isMateEngineWindow(window)) return { ...client };
+    || isMateEngineWindow(window) || isAnimatesDesktopWindow(window) || isAnimatesOverlayWindow(window)) return { ...client };
   const titlebarHeight = usesClientDecoration(window) ? 0 : TITLEBAR_HEIGHT;
   return {
     x: client.x - WINDOW_BORDER_PX,
@@ -908,7 +994,7 @@ COMPOSITOR.window.composition = (window: WaylandWindow) => {
 
   // MateEngine shares its above-fullscreen order with the bridge's seating and
   // occlusion snapshot. Clicks pass through via the client input region.
-  if (isMateEngineWindow(window)) {
+  if (isMateEngineWindow(window) || isAnimatesDesktopWindow(window) || isAnimatesOverlayWindow(window)) {
     return (
       <ManagedWindow
         rect={managedRect}
@@ -1033,12 +1119,12 @@ COMPOSITOR.window.composition = (window: WaylandWindow) => {
     );
   }
 
-  // Native fullscreen and Minecraft's Super+F drop all compositor chrome.
+  // Native fullscreen and fullscreen games drop all compositor chrome.
   // The client fills its managed rect, keeping Minecraft's bottom dock gap.
   // Rendering only the bare ClientWindow also lets the tty backend promote the client
   // buffer to the primary plane (direct scanout).
   if (window.state[WINDOW_STATE_FULLSCREEN]() &&
-      (!window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]() || window.appId() === "com.mojang.minecraft")) {
+      (!window.state[WINDOW_STATE_FULLSCREEN_WITH_CHROME]() || isGameWindow(window))) {
     return (
       <ManagedWindow
         rect={managedRect}
@@ -1049,11 +1135,9 @@ COMPOSITOR.window.composition = (window: WaylandWindow) => {
         tiled={tiled}
         idle={inactive}
         interactive={interactive}
-        // Permit low-latency tearing for fullscreen windows. The compositor only actually tears
-        // once the window is on the direct-scanout fast path and is committing faster than the
-        // refresh rate (i.e. games), so this is a no-op for ordinary fullscreen apps. Narrow it
-        // per app if desired, e.g. `allowTearing={isGame(window.appId())}`.
-        allowTearing={true}
+        // Disabled: direct-scanout tearing on NVIDIA + XWayland OpenGL + PipeWire screencast
+        // causes 100<->285 FPS mode switches and visible flicker in fullscreen games (e.g. Brotato).
+        allowTearing={false}
       >
         <ClientWindow />
       </ManagedWindow>

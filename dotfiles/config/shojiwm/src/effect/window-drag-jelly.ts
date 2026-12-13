@@ -2,9 +2,11 @@ import {
   animationVariable, compileWindowEffect, loadShader, shaderStage, windowSource,
   type WaylandWindow, type WindowMoveEvent,
 } from "shoji_wm";
+import { getWindowSnowCaps, setSnowWindowDragging } from "./snow";
 
 const PROGRESS = animationVariable("window.dragJelly.progress");
 const SHADER = loadShader("./src/effect/window-drag-spring.frag");
+const SNOW_CAP_SHADER = loadShader("./src/effect/window-snow-cap.frag");
 const PADDING = 24;
 const BEND_X = animationVariable("window.dragJelly.bendX");
 const BEND_Y = animationVariable("window.dragJelly.bendY");
@@ -26,6 +28,7 @@ function spring(bend: number, velocity: number, progress: number): [number, numb
 
 export function stopDragJelly(window: WaylandWindow): void {
   motion.delete(window);
+  setSnowWindowDragging(window.id, false);
   if (window.animation.running(PROGRESS)) window.animation.set(PROGRESS, 1);
 }
 
@@ -61,6 +64,7 @@ export function updateDragJelly(event: WindowMoveEvent): void {
   window.animation.set(BEND_Y, state.bend[1]);
   window.animation.set(VELOCITY_X, state.velocity[0]);
   window.animation.set(VELOCITY_Y, state.velocity[1]);
+  setSnowWindowDragging(window.id, true);
   window.animation.start(PROGRESS, { from: 0, to: 1, duration: 600 });
 }
 
@@ -68,16 +72,29 @@ export function dragJellyEffect(window: WaylandWindow) {
   const progress = window.animation.variable(PROGRESS);
   const time = progress();
   const state = motion.get(window);
-  if (!state || time >= 1 || !window.animation.running(PROGRESS)) return null;
-  return { replace: compileWindowEffect({
-    input: windowSource({ include: "full" }), alpha: "preserve",
-    outsets: { left: PADDING, right: PADDING, top: PADDING, bottom: PADDING },
-    invalidate: { kind: "manual", dirtyWhen: window.animation.running(PROGRESS) },
-    pipeline: [shaderStage(SHADER, { uniforms: {
+  if (!state || time >= 1 || !window.animation.running(PROGRESS)) {
+    setSnowWindowDragging(window.id, false);
+    return null;
+  }
+  setSnowWindowDragging(window.id, true);
+  const snowCaps = getWindowSnowCaps(window.id);
+  const pipeline = [
+    ...(snowCaps ? [shaderStage(SNOW_CAP_SHADER, { uniforms: {
+      snow_cap_extent: [window.rect.width, window.rect.height],
+      snow_cap0: snowCaps[0],
+      snow_cap1: snowCaps[1],
+    } })] : []),
+    shaderStage(SHADER, { uniforms: {
       drag_progress: progress, drag_grab: state.grab,
       drag_bend: [window.animation.variable(BEND_X)(), window.animation.variable(BEND_Y)()],
       drag_velocity: [window.animation.variable(VELOCITY_X)(), window.animation.variable(VELOCITY_Y)()],
       drag_extent: [window.rect.width + PADDING * 2, window.rect.height + PADDING * 2],
-    } })],
+    } }),
+  ];
+  return { replace: compileWindowEffect({
+    input: windowSource({ include: "full" }), alpha: "preserve",
+    outsets: { left: PADDING, right: PADDING, top: PADDING, bottom: PADDING },
+    invalidate: { kind: "manual", dirtyWhen: window.animation.running(PROGRESS) },
+    pipeline,
   }) };
 }

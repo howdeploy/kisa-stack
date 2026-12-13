@@ -1,5 +1,22 @@
 # Validation record
 
+## 2026-12-13 upstream desktop refresh
+
+Source comparison only. The installed compositor and the release artifact in
+the upstream-based checkout had the same SHA-256
+(`f922004c106ed0c7a5d82c8c3a732bb8d564f7e9cf86958b63ac03c52aeaffb4`).
+The installed SDK source matched that checkout. Its committed base is
+`75d86ae` plus `606bee4`. Later uncommitted Telegram changes are excluded.
+The private Quickshell ELF build ID matched the patched 0.3.2 build for Qt 6.12.
+The notification patch matched the source diff at `4f508be`.
+
+The portable version keeps neutral assets, account gates and configurable paths.
+The live machine's application profiles, service selections and credentials
+are excluded. No new build, test, installer, desktop reload, lock or graphical
+check was performed for this export. The earlier records below describe their
+own revisions only. Steam submenu positioning on multiple outputs remains an
+open issue on the reference installation.
+
 ## 2026-11-09 portable service follow-up
 
 The voice widget/selector, persistent notification policy, retained wallpaper

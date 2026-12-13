@@ -1,15 +1,16 @@
-singleton Theme 1.0 Theme.qml
 singleton Settings 1.0 Settings.qml
+singleton Theme 1.0 Theme.qml
 singleton VoiceSystem 1.0 VoiceSystem.qml
 VoiceWidget 1.0 VoiceWidget.qml
 VoiceDesktopWidget 1.0 VoiceDesktopWidget.qml
-VoiceInputModes 1.0 VoiceInputModes.qml
-HomeServiceList 1.0 HomeServiceList.qml
 HomeStatusIcon 1.0 HomeStatusIcon.qml
+HomeServiceList 1.0 HomeServiceList.qml
+VoiceInputModes 1.0 VoiceInputModes.qml
 SettingsActionButton 1.0 SettingsActionButton.qml
 WallpaperSettings 1.0 WallpaperSettings.qml
 DesktopWallpaperSettings 1.0 DesktopWallpaperSettings.qml
 ConnectionsSettings 1.0 ConnectionsSettings.qml
+WorkModesSettings 1.0 WorkModesSettings.qml
 LockPreview 1.0 LockPreview.qml
 singleton SystemSettings 1.0 SystemSettings.qml
 SystemSettingsDrawer 1.0 SystemSettingsDrawer.qml
@@ -24,6 +25,8 @@ LockFace 1.0 LockFace.qml
 singleton Services 1.0 Services.qml
 singleton Notifications 1.0 Notifications.qml
 singleton Dock 1.0 Dock.qml
+singleton KnockShake 1.0 KnockShake.qml
+ShakeBody 1.0 ShakeBody.qml
 UiText 1.0 UiText.qml
 ActionButton 1.0 ActionButton.qml
 Meter 1.0 Meter.qml
@@ -52,9 +55,12 @@ SnowLayer 1.0 SnowLayer.qml
 WallpaperPicker 1.0 WallpaperPicker.qml
 singleton ScreenShaders 1.0 ScreenShaders.qml
 ShaderPicker 1.0 ShaderPicker.qml
+ScreenshotPicker 1.0 ScreenshotPicker.qml
+AgentContextMenu 1.0 AgentContextMenu.qml
 WallpaperTransition 1.0 WallpaperTransition.qml
 WallpaperImage 1.0 WallpaperImage.qml
 WidgetWaveLoader 1.0 WidgetWaveLoader.qml
+LilygoWidget 1.0 LilygoWidget.qml
 WidgetWaveMask 1.0 WidgetWaveMask.qml
 WidgetWaveSnapshot 1.0 WidgetWaveSnapshot.qml
 AiLimitsWidget 1.0 AiLimitsWidget.qml
